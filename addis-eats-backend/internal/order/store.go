@@ -10,18 +10,26 @@ import (
 	"time"
 
 	"addis-eats-api/internal/menu"
+	"addis-eats-api/internal/validator"
 )
 
 var (
 	// ErrNotFound is returned when a requested order does not exist.
 	ErrNotFound = errors.New("order not found")
-	// ErrInvalidOrder is returned when order input fails validation.
-	ErrInvalidOrder = errors.New("invalid order")
 	// ErrUnavailable is returned when a requested dish is not available.
 	ErrUnavailable = errors.New("dish unavailable")
 	// ErrIllegalTransition is returned when an order status transition is not permitted.
 	ErrIllegalTransition = errors.New("illegal order status transition")
 )
+
+var allStatuses = []string{
+	"pending",
+	"confirmed",
+	"preparing",
+	"out_for_delivery",
+	"delivered",
+	"cancelled",
+}
 
 var validTransitions = map[string]map[string]bool{
 	"pending":          {"confirmed": true, "cancelled": true},
@@ -32,9 +40,9 @@ var validTransitions = map[string]map[string]bool{
 	"cancelled":        {},
 }
 
-// Store defines the contract for persisting and retrieving orders.
+// Store defines the contract for persisting, retrieving, and updating orders.
 type Store interface {
-	Create(customer string, items []ItemInput) (Order, error)
+	Create(input CreateInput) (Order, error)
 	ByID(id string) (Order, error)
 	UpdateStatus(id, status string) (Order, error)
 }
@@ -54,28 +62,36 @@ func NewMemoryStore(dishes menu.DishReader) Store {
 	}
 }
 
-// Create validates the order, computes line and total amounts in santim, generates a
-// random ID using crypto/rand, and persists the order.
-func (s *memoryStore) Create(customer string, items []ItemInput) (Order, error) {
-	trimmedCustomer := strings.TrimSpace(customer)
-	if trimmedCustomer == "" {
-		return Order{}, fmt.Errorf("%w: customer name is required", ErrInvalidOrder)
+// Create normalizes phone and area, validates all fields, computes santim totals,
+// generates a random ID using crypto/rand, and persists the order.
+func (s *memoryStore) Create(input CreateInput) (Order, error) {
+	customer := strings.TrimSpace(input.Customer)
+	phone, phoneOK := validator.NormalizePhone(input.Phone)
+	area := validator.NormalizeArea(input.Area)
+
+	v := validator.New()
+	v.Check(validator.NotBlank(customer), "customer", "must not be blank")
+	v.Check(validator.MaxRunes(customer, 100), "customer", "must be at most 100 characters")
+	v.Check(validator.NotBlank(input.Phone), "phone", "must not be blank")
+	if validator.NotBlank(input.Phone) {
+		v.Check(phoneOK, "phone", "must be a valid Ethiopian phone number (e.g. +251911223344 or 0911223344)")
 	}
-	if len(items) == 0 {
-		return Order{}, fmt.Errorf("%w: at least one item is required", ErrInvalidOrder)
+	v.Check(validator.NotBlank(area), "area", "must not be blank")
+	v.Check(validator.MaxRunes(area, 80), "area", "must be at most 80 characters")
+	v.Check(len(input.Items) > 0, "items", "must contain at least 1 item")
+	for i, item := range input.Items {
+		v.Check(item.DishID >= 1, fmt.Sprintf("items[%d].dish_id", i), "must be a positive integer")
+		v.Check(item.Quantity >= 1, fmt.Sprintf("items[%d].quantity", i), "must be at least 1")
+		v.Check(item.Quantity <= 50, fmt.Sprintf("items[%d].quantity", i), "must be at most 50")
+	}
+	if !v.Valid() {
+		return Order{}, v.Err()
 	}
 
-	orderItems := make([]OrderItem, 0, len(items))
+	orderItems := make([]OrderItem, 0, len(input.Items))
 	totalSantim := 0
 
-	for _, item := range items {
-		if item.DishID < 1 {
-			return Order{}, fmt.Errorf("%w: dish_id must be a positive integer", ErrInvalidOrder)
-		}
-		if item.Quantity < 1 {
-			return Order{}, fmt.Errorf("%w: quantity must be at least 1", ErrInvalidOrder)
-		}
-
+	for _, item := range input.Items {
 		dish, err := s.dishes.ByID(item.DishID)
 		if err != nil {
 			if errors.Is(err, menu.ErrNotFound) {
@@ -107,7 +123,9 @@ func (s *memoryStore) Create(customer string, items []ItemInput) (Order, error) 
 	now := time.Now().UTC()
 	ord := Order{
 		ID:          id,
-		Customer:    trimmedCustomer,
+		Customer:    customer,
+		Phone:       phone,
+		Area:        area,
 		Items:       orderItems,
 		TotalSantim: totalSantim,
 		Status:      "pending",
@@ -134,11 +152,21 @@ func (s *memoryStore) ByID(id string) (Order, error) {
 	return ord, nil
 }
 
-// UpdateStatus validates and applies a state transition to an existing order.
+// UpdateStatus validates the target status and applies an allowed state transition.
 func (s *memoryStore) UpdateStatus(id, status string) (Order, error) {
 	nextStatus := strings.TrimSpace(status)
-	if _, ok := validTransitions[nextStatus]; !ok {
-		return Order{}, fmt.Errorf("%w: unknown status %q", ErrInvalidOrder, nextStatus)
+
+	v := validator.New()
+	v.Check(validator.NotBlank(nextStatus), "status", "must not be blank")
+	if validator.NotBlank(nextStatus) {
+		v.Check(
+			validator.PermittedValue(nextStatus, allStatuses...),
+			"status",
+			"must be one of: pending, confirmed, preparing, out_for_delivery, delivered, cancelled",
+		)
+	}
+	if !v.Valid() {
+		return Order{}, v.Err()
 	}
 
 	s.mu.Lock()

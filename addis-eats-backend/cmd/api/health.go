@@ -13,7 +13,5 @@ func (app *application) healthHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	headers := http.Header{"Cache-Control": []string{"no-store"}}
-	if err := app.writeJSON(w, http.StatusOK, data, headers); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.ok(w, r, data, headers)
 }
