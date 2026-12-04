@@ -7,25 +7,25 @@ import (
 	"addis-eats-api/internal/menu"
 )
 
-var allowedMenuSorts = []string{"id", "-id", "price_santim", "-price_santim", "name", "-name"}
+var (
+	allowedDishParams = []string{"category", "fasting", "available", "sort", "page", "page_size"}
+	allowedDishSorts  = []string{"id", "-id", "price_santim", "-price_santim", "name", "-name"}
+)
 
-// getMenuHandler returns filtered and sorted dishes with a meta block.
+// getMenuHandler returns paginated, filtered, and sorted dishes with a meta block.
 func (app *application) getMenuHandler(w http.ResponseWriter, r *http.Request) {
-	filter, err := app.parseMenuFilter(r)
+	filter, err := app.parseDishFilter(r)
 	if err != nil {
 		app.errorResponse(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	dishes, err := app.dishes.List(filter)
+	dishes, meta, err := app.dishes.List(filter)
 	if err != nil {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	data := envelope{
-		"dishes": dishes,
-		"meta":   envelope{"count": len(dishes), "sort": filter.Sort},
-	}
-	if err := app.writeJSON(w, http.StatusOK, data, nil); err != nil {
+	headers := http.Header{"Cache-Control": []string{"public, max-age=60"}}
+	if err := app.writeJSON(w, http.StatusOK, envelope{"dishes": dishes, "meta": meta}, headers); err != nil {
 		app.serverErrorResponse(w, r, err)
 	}
 }
@@ -46,13 +46,17 @@ func (app *application) getDishHandler(w http.ResponseWriter, r *http.Request) {
 		app.serverErrorResponse(w, r, err)
 		return
 	}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"dish": dish}, nil); err != nil {
+	headers := http.Header{"Cache-Control": []string{"public, max-age=60"}}
+	if err := app.writeJSON(w, http.StatusOK, envelope{"dish": dish}, headers); err != nil {
 		app.serverErrorResponse(w, r, err)
 	}
 }
 
-func (app *application) parseMenuFilter(r *http.Request) (menu.Filter, error) {
+func (app *application) parseDishFilter(r *http.Request) (menu.Filter, error) {
 	qs := r.URL.Query()
+	if err := app.validateQueryParams(qs, allowedDishParams...); err != nil {
+		return menu.Filter{}, err
+	}
 	fasting, err := app.readBool(qs, "fasting")
 	if err != nil {
 		return menu.Filter{}, err
@@ -61,7 +65,15 @@ func (app *application) parseMenuFilter(r *http.Request) (menu.Filter, error) {
 	if err != nil {
 		return menu.Filter{}, err
 	}
-	sortKey, err := app.readSort(qs, "sort", "id", allowedMenuSorts...)
+	sortKey, err := app.readSort(qs, "sort", "id", allowedDishSorts...)
+	if err != nil {
+		return menu.Filter{}, err
+	}
+	page, err := app.readInt(qs, "page", 1, 1, 1000)
+	if err != nil {
+		return menu.Filter{}, err
+	}
+	pageSize, err := app.readInt(qs, "page_size", 20, 1, 100)
 	if err != nil {
 		return menu.Filter{}, err
 	}
@@ -70,5 +82,7 @@ func (app *application) parseMenuFilter(r *http.Request) (menu.Filter, error) {
 		Fasting:   fasting,
 		Available: available,
 		Sort:      sortKey,
+		Page:      page,
+		PageSize:  pageSize,
 	}, nil
 }

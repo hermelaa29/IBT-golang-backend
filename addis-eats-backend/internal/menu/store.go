@@ -13,7 +13,7 @@ var ErrNotFound = errors.New("dish not found")
 // DishReader defines the contract for reading and filtering menu items.
 type DishReader interface {
 	All() ([]Dish, error)
-	List(filter Filter) ([]Dish, error)
+	List(filter Filter) ([]Dish, Metadata, error)
 	ByID(id int) (Dish, error)
 }
 
@@ -107,15 +107,16 @@ func NewMemoryStore() DishReader {
 
 // All retrieves all dishes sorted stably by their ID.
 func (s *memoryStore) All() ([]Dish, error) {
-	return s.List(Filter{Sort: "id"})
+	dishes, _, err := s.List(Filter{Sort: "id", Page: 1, PageSize: 100})
+	return dishes, err
 }
 
-// List retrieves dishes matching the given filter and sort criteria.
-func (s *memoryStore) List(filter Filter) ([]Dish, error) {
+// List retrieves bounded dishes matching the given filter, pagination, and sort criteria.
+func (s *memoryStore) List(filter Filter) ([]Dish, Metadata, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	result := make([]Dish, 0, len(s.dishes))
+	filtered := make([]Dish, 0, len(s.dishes))
 	for _, dish := range s.dishes {
 		if filter.Category != "" && !strings.EqualFold(dish.Category, filter.Category) {
 			continue
@@ -126,11 +127,35 @@ func (s *memoryStore) List(filter Filter) ([]Dish, error) {
 		if filter.Available != nil && dish.Available != *filter.Available {
 			continue
 		}
-		result = append(result, dish)
+		filtered = append(filtered, dish)
 	}
 
-	sortDishes(result, filter.Sort)
-	return result, nil
+	sortDishes(filtered, filter.Sort)
+
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := filter.PageSize
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+
+	total := len(filtered)
+	start := (page - 1) * pageSize
+	if start >= total {
+		empty := []Dish{}
+		return empty, NewMetadata(total, 0, page, pageSize, filter.Sort), nil
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	paged := filtered[start:end]
+	return paged, NewMetadata(total, len(paged), page, pageSize, filter.Sort), nil
 }
 
 // ByID retrieves a single dish by its numeric ID or returns ErrNotFound.

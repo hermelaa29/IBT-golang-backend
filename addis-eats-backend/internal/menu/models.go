@@ -11,10 +11,38 @@ type Dish struct {
 	Available   bool   `json:"available"`
 }
 
-// Filter defines optional query criteria for listing menu dishes.
+// Filter defines whitelisted query criteria and pagination for listing dishes.
 type Filter struct {
 	Category  string
 	Fasting   *bool
 	Available *bool
 	Sort      string
+	Page      int
+	PageSize  int
+}
+
+// Metadata describes pagination and sorting details for a dish collection response.
+type Metadata struct {
+	Total      int    `json:"total"`
+	Count      int    `json:"count"`
+	Page       int    `json:"page"`
+	PageSize   int    `json:"page_size"`
+	TotalPages int    `json:"total_pages"`
+	Sort       string `json:"sort"`
+}
+
+// NewMetadata computes pagination metadata for a dish collection response.
+func NewMetadata(total, count, page, pageSize int, sort string) Metadata {
+	totalPages := 0
+	if total > 0 && pageSize > 0 {
+		totalPages = (total + pageSize - 1) / pageSize
+	}
+	return Metadata{
+		Total:      total,
+		Count:      count,
+		Page:       page,
+		PageSize:   pageSize,
+		TotalPages: totalPages,
+		Sort:       sort,
+	}
 }

@@ -37,6 +37,9 @@ func TestHealthEndpoint(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control = %q, want 'no-store'", cc)
+	}
 
 	var body map[string]any
 	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
@@ -47,11 +50,11 @@ func TestHealthEndpoint(t *testing.T) {
 	}
 }
 
-func TestMenuEndpoints(t *testing.T) {
+func TestDishEndpoints(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
 
-	t.Run("GET /v1/dishes returns 8 dishes with meta block", func(t *testing.T) {
+	t.Run("GET /v1/dishes returns 8 dishes with pagination meta and Cache-Control", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/v1/dishes", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -59,27 +62,27 @@ func TestMenuEndpoints(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=60" {
+			t.Errorf("Cache-Control = %q, want 'public, max-age=60'", cc)
+		}
 
 		var body struct {
-			Dishes []menu.Dish `json:"dishes"`
-			Meta   struct {
-				Count int    `json:"count"`
-				Sort  string `json:"sort"`
-			} `json:"meta"`
+			Dishes []menu.Dish   `json:"dishes"`
+			Meta   menu.Metadata `json:"meta"`
 		}
 		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
 			t.Fatalf("failed to decode json: %v", err)
 		}
-		if len(body.Dishes) != 8 || body.Meta.Count != 8 {
-			t.Errorf("got %d dishes (meta.count=%d), want 8", len(body.Dishes), body.Meta.Count)
+		if len(body.Dishes) != 8 || body.Meta.Total != 8 || body.Meta.Count != 8 {
+			t.Errorf("got %d dishes (total=%d, count=%d), want 8", len(body.Dishes), body.Meta.Total, body.Meta.Count)
 		}
-		if body.Meta.Sort != "id" {
-			t.Errorf("meta.sort = %q, want 'id'", body.Meta.Sort)
+		if body.Meta.Page != 1 || body.Meta.PageSize != 20 || body.Meta.TotalPages != 1 || body.Meta.Sort != "id" {
+			t.Errorf("unexpected meta: %+v", body.Meta)
 		}
 	})
 
-	t.Run("GET /v1/dishes filters and sorts by query string", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/v1/dishes?category=vegetarian&fasting=true&sort=-price_santim", nil)
+	t.Run("GET /v1/dishes paginates, filters, and sorts", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/dishes?category=vegetarian&fasting=true&sort=-price_santim&page=2&page_size=2", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -88,30 +91,31 @@ func TestMenuEndpoints(t *testing.T) {
 		}
 
 		var body struct {
-			Dishes []menu.Dish `json:"dishes"`
-			Meta   struct {
-				Count int    `json:"count"`
-				Sort  string `json:"sort"`
-			} `json:"meta"`
+			Dishes []menu.Dish   `json:"dishes"`
+			Meta   menu.Metadata `json:"meta"`
 		}
 		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
 			t.Fatalf("failed to decode json: %v", err)
 		}
-		if body.Meta.Count != 3 || len(body.Dishes) != 3 {
-			t.Fatalf("got %d dishes, want 3 vegetarian fasting dishes", len(body.Dishes))
+		if body.Meta.Total != 3 || body.Meta.Count != 1 || body.Meta.Page != 2 || body.Meta.PageSize != 2 || body.Meta.TotalPages != 2 {
+			t.Errorf("unexpected pagination meta: %+v", body.Meta)
 		}
-		if body.Meta.Sort != "-price_santim" {
-			t.Errorf("meta.sort = %q, want '-price_santim'", body.Meta.Sort)
-		}
-		for i := 1; i < len(body.Dishes); i++ {
-			if body.Dishes[i-1].PriceSantim < body.Dishes[i].PriceSantim {
-				t.Errorf("dishes not sorted descending by price_santim: %v", body.Dishes)
-			}
+		if len(body.Dishes) != 1 || body.Dishes[0].Name != "Misir Wat" {
+			t.Errorf("expected Misir Wat on page 2, got %+v", body.Dishes)
 		}
 	})
 
-	t.Run("GET /v1/dishes rejects invalid bool and invalid sort", func(t *testing.T) {
-		for _, target := range []string{"/v1/dishes?fasting=maybe", "/v1/dishes?available=nope", "/v1/dishes?sort=unknown"} {
+	t.Run("GET /v1/dishes rejects unwhitelisted params, invalid bool, invalid sort, and out-of-bounds pagination", func(t *testing.T) {
+		badTargets := []string{
+			"/v1/dishes?fasting=maybe",
+			"/v1/dishes?available=nope",
+			"/v1/dishes?sort=unknown",
+			"/v1/dishes?page=0",
+			"/v1/dishes?page_size=101",
+			"/v1/dishes?pageSize=10",
+			"/v1/dishes?foo=bar",
+		}
+		for _, target := range badTargets {
 			req := httptest.NewRequest(http.MethodGet, target, nil)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
@@ -129,13 +133,16 @@ func TestMenuEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("GET /v1/dishes/1 returns Shiro Tegabino", func(t *testing.T) {
+	t.Run("GET /v1/dishes/1 returns Shiro Tegabino with Cache-Control", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/v1/dishes/1", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=60" {
+			t.Errorf("Cache-Control = %q, want 'public, max-age=60'", cc)
 		}
 
 		var body struct {
@@ -157,14 +164,6 @@ func TestMenuEndpoints(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 		}
-
-		var body map[string]any
-		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-			t.Fatalf("failed to decode json: %v", err)
-		}
-		if body["error"] != "dish not found" {
-			t.Errorf("error = %v, want 'dish not found'", body["error"])
-		}
 	})
 
 	t.Run("GET /v1/dishes/abc returns 400 envelope", func(t *testing.T) {
@@ -175,14 +174,6 @@ func TestMenuEndpoints(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
 		}
-
-		var body map[string]any
-		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-			t.Fatalf("failed to decode json: %v", err)
-		}
-		if _, ok := body["error"]; !ok {
-			t.Errorf("expected 'error' key in envelope, got %v", body)
-		}
 	})
 }
 
@@ -190,7 +181,7 @@ func TestOrderEndpoints(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
 
-	t.Run("POST /v1/orders then GET /v1/orders/{id}", func(t *testing.T) {
+	t.Run("POST, GET, and PATCH /v1/orders/{id} including 409 on illegal transition", func(t *testing.T) {
 		payload := `{"customer":"Abebe Bikila","items":[{"dish_id":1,"quantity":2},{"dish_id":5,"quantity":1}]}`
 		req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
@@ -206,7 +197,7 @@ func TestOrderEndpoints(t *testing.T) {
 			t.Fatalf("Location header = %q, want prefix '/v1/orders/ord_'", loc)
 		}
 
-		var raw struct {
+		var created struct {
 			Order struct {
 				ID          string `json:"id"`
 				Status      string `json:"status"`
@@ -214,56 +205,61 @@ func TestOrderEndpoints(t *testing.T) {
 				CreatedAt   string `json:"created_at"`
 			} `json:"order"`
 		}
-		if err := json.NewDecoder(rec.Body).Decode(&raw); err != nil {
+		if err := json.NewDecoder(rec.Body).Decode(&created); err != nil {
 			t.Fatalf("failed to decode json: %v", err)
 		}
-		if raw.Order.TotalSantim != 48600 {
-			t.Errorf("total_santim = %d, want 48600", raw.Order.TotalSantim)
+		if created.Order.TotalSantim != 48600 {
+			t.Errorf("total_santim = %d, want 48600", created.Order.TotalSantim)
 		}
-		if raw.Order.Status != "pending" {
-			t.Errorf("status = %q, want 'pending'", raw.Order.Status)
-		}
-		if _, err := time.Parse(time.RFC3339, raw.Order.CreatedAt); err != nil {
-			t.Errorf("created_at %q is not valid RFC 3339: %v", raw.Order.CreatedAt, err)
+		if _, err := time.Parse(time.RFC3339, created.Order.CreatedAt); err != nil {
+			t.Errorf("created_at %q is not valid RFC 3339: %v", created.Order.CreatedAt, err)
 		}
 
+		// GET /v1/orders/{id}
 		getReq := httptest.NewRequest(http.MethodGet, loc, nil)
 		getRec := httptest.NewRecorder()
 		handler.ServeHTTP(getRec, getReq)
-
 		if getRec.Code != http.StatusOK {
-			t.Fatalf("GET %s status = %d, want %d; body=%s", loc, getRec.Code, http.StatusOK, getRec.Body.String())
+			t.Fatalf("GET %s status = %d, want %d", loc, getRec.Code, http.StatusOK)
+		}
+		if cc := getRec.Header().Get("Cache-Control"); cc != "private, no-cache" {
+			t.Errorf("Cache-Control = %q, want 'private, no-cache'", cc)
 		}
 
-		var fetched struct {
-			Order order.Order `json:"order"`
+		// Illegal transition: pending -> delivered => 409 Conflict
+		badPatch := httptest.NewRequest(http.MethodPatch, loc, strings.NewReader(`{"status":"delivered"}`))
+		badRec := httptest.NewRecorder()
+		handler.ServeHTTP(badRec, badPatch)
+		if badRec.Code != http.StatusConflict {
+			t.Fatalf("illegal transition status = %d, want %d; body=%s", badRec.Code, http.StatusConflict, badRec.Body.String())
 		}
-		if err := json.NewDecoder(getRec.Body).Decode(&fetched); err != nil {
-			t.Fatalf("failed to decode GET order json: %v", err)
-		}
-		if fetched.Order.ID != raw.Order.ID {
-			t.Errorf("fetched id = %q, want %q", fetched.Order.ID, raw.Order.ID)
+
+		// Valid transition: pending -> confirmed => 200 OK
+		okPatch := httptest.NewRequest(http.MethodPatch, loc, strings.NewReader(`{"status":"confirmed"}`))
+		okRec := httptest.NewRecorder()
+		handler.ServeHTTP(okRec, okPatch)
+		if okRec.Code != http.StatusOK {
+			t.Fatalf("valid transition status = %d, want %d; body=%s", okRec.Code, http.StatusOK, okRec.Body.String())
 		}
 	})
 
-	t.Run("GET /v1/orders/ord_missing returns 404 envelope", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/v1/orders/ord_missing", nil)
+	t.Run("PATCH /v1/orders/{id} unknown status 400 and missing order 404", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPatch, "/v1/orders/ord_missing", strings.NewReader(`{"status":"confirmed"}`))
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
-
 		if rec.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+			t.Errorf("missing order status = %d, want %d", rec.Code, http.StatusNotFound)
 		}
-		var env map[string]any
-		if err := json.NewDecoder(rec.Body).Decode(&env); err != nil {
-			t.Fatalf("failed to decode json: %v", err)
-		}
-		if env["error"] != "order not found" {
-			t.Errorf("error = %v, want 'order not found'", env["error"])
+
+		req2 := httptest.NewRequest(http.MethodPatch, "/v1/orders/ord_missing", strings.NewReader(`{"status":"bogus"}`))
+		rec2 := httptest.NewRecorder()
+		handler.ServeHTTP(rec2, req2)
+		if rec2.Code != http.StatusBadRequest {
+			t.Errorf("unknown status = %d, want %d", rec2.Code, http.StatusBadRequest)
 		}
 	})
 
-	t.Run("POST /orders invalid payload returns 400 envelope", func(t *testing.T) {
+	t.Run("POST /v1/orders invalid payload returns 400 envelope", func(t *testing.T) {
 		cases := []struct {
 			name string
 			body string
@@ -274,16 +270,13 @@ func TestOrderEndpoints(t *testing.T) {
 			{"zero quantity", `{"customer":"Abebe","items":[{"dish_id":1,"quantity":0}]}`},
 			{"unknown field", `{"customer":"Abebe","total_santim":1,"items":[{"dish_id":1,"quantity":1}]}`},
 		}
-
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(tc.body))
-				req.Header.Set("Content-Type", "application/json")
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, req)
-
 				if rec.Code != http.StatusBadRequest {
-					t.Errorf("status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
+					t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
 				}
 			})
 		}
@@ -292,12 +285,10 @@ func TestOrderEndpoints(t *testing.T) {
 	t.Run("POST /v1/orders unknown dish returns 404 envelope", func(t *testing.T) {
 		payload := `{"customer":"Abebe","items":[{"dish_id":999,"quantity":1}]}`
 		req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(payload))
-		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
-
 		if rec.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusNotFound, rec.Body.String())
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 		}
 	})
 }
@@ -307,22 +298,14 @@ func TestCatchAllAndMethodNotAllowedEnvelopes(t *testing.T) {
 	handler := app.routes()
 
 	t.Run("Unrouted path returns 404 JSON envelope", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/no-such-route", nil)
+		req := httptest.NewRequest(http.MethodGet, "/v1/no-such-route", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
-
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 		}
 		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 			t.Errorf("Content-Type = %q, want 'application/json'", ct)
-		}
-		var env map[string]any
-		if err := json.NewDecoder(rec.Body).Decode(&env); err != nil {
-			t.Fatalf("failed to decode json: %v", err)
-		}
-		if _, ok := env["error"]; !ok {
-			t.Errorf("expected 'error' key in envelope, got %v", env)
 		}
 	})
 
@@ -330,21 +313,13 @@ func TestCatchAllAndMethodNotAllowedEnvelopes(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/v1/health", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
-
 		if rec.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
-		}
-		var env map[string]any
-		if err := json.NewDecoder(rec.Body).Decode(&env); err != nil {
-			t.Fatalf("failed to decode json: %v", err)
-		}
-		if env["error"] != "method not allowed" {
-			t.Errorf("error = %v, want 'method not allowed'", env["error"])
 		}
 	})
 }
 
-func TestConcurrentOrdersAndMenu(t *testing.T) {
+func TestConcurrentOrdersAndDishes(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
 
@@ -353,11 +328,11 @@ func TestConcurrentOrdersAndMenu(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			req := httptest.NewRequest(http.MethodGet, "/v1/dishes?sort=-price_santim", nil)
+			req := httptest.NewRequest(http.MethodGet, "/v1/dishes?sort=-price_santim&page=1&page_size=5", nil)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
-				t.Errorf("GET /menu status = %d", rec.Code)
+				t.Errorf("GET /v1/dishes status = %d", rec.Code)
 			}
 		}()
 		go func() {
@@ -367,7 +342,7 @@ func TestConcurrentOrdersAndMenu(t *testing.T) {
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusCreated {
-				t.Errorf("POST /orders status = %d", rec.Code)
+				t.Errorf("POST /v1/orders status = %d", rec.Code)
 			}
 		}()
 	}

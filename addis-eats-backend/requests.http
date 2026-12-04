@@ -1,18 +1,18 @@
 @baseUrl = http://localhost:8080
 
-### 1. Health check (200 OK)
+### 1. Health check (200 OK, Cache-Control: no-store)
 GET {{baseUrl}}/v1/health
 
-### 2. List all dishes with meta block (200 OK)
+### 2. List dishes with default pagination (200 OK, Cache-Control: public, max-age=60)
 GET {{baseUrl}}/v1/dishes
 
-### 3. Filter and sort dishes (200 OK)
-GET {{baseUrl}}/v1/dishes?category=vegetarian&fasting=true&sort=-price_santim
+### 3. Filter, sort, and paginate dishes (200 OK)
+GET {{baseUrl}}/v1/dishes?category=vegetarian&fasting=true&sort=-price_santim&page=1&page_size=2
 
-### 4. Invalid sort parameter (400 Bad Request)
-GET {{baseUrl}}/v1/dishes?sort=invalid
+### 4. Reject unwhitelisted / out-of-bounds query parameter (400 Bad Request)
+GET {{baseUrl}}/v1/dishes?page_size=101
 
-### 5. Get single dish by ID (200 OK)
+### 5. Get single dish by ID (200 OK, Cache-Control: public, max-age=60)
 GET {{baseUrl}}/v1/dishes/1
 
 ### 6. Get non-existent dish (404 Not Found)
@@ -21,7 +21,7 @@ GET {{baseUrl}}/v1/dishes/999
 ### 7. Get dish with malformed ID (400 Bad Request)
 GET {{baseUrl}}/v1/dishes/abc
 
-### 8. Create a valid order (201 Created + Location header)
+### 8. Create a valid order (201 Created + Location: /v1/orders/<id>)
 POST {{baseUrl}}/v1/orders
 Content-Type: application/json
 
@@ -32,3 +32,25 @@ Content-Type: application/json
     { "dish_id": 5, "quantity": 1 }
   ]
 }
+
+### 9. Get order by ID (200 OK, Cache-Control: private, no-cache)
+GET {{baseUrl}}/v1/orders/ord_replace_me
+
+### 10. Transition order status (200 OK on pending -> confirmed)
+PATCH {{baseUrl}}/v1/orders/ord_replace_me
+Content-Type: application/json
+
+{
+  "status": "confirmed"
+}
+
+### 11. Illegal order status transition (409 Conflict on confirmed -> delivered)
+PATCH {{baseUrl}}/v1/orders/ord_replace_me
+Content-Type: application/json
+
+{
+  "status": "delivered"
+}
+
+### 12. Unrouted path catch-all (404 Not Found JSON envelope)
+GET {{baseUrl}}/v1/does-not-exist

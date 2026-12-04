@@ -19,6 +19,7 @@ func (app *application) routes() http.Handler {
 	// Orders
 	mux.HandleFunc("POST /v1/orders", app.createOrderHandler)
 	mux.HandleFunc("GET /v1/orders/{id}", app.getOrderHandler)
+	mux.HandleFunc("PATCH /v1/orders/{id}", app.updateOrderStatusHandler)
 
 	// Catch-all for unrouted paths and method-not-allowed responses
 	return app.recoverPanic(app.catchAllErrors(mux))
