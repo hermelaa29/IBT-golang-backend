@@ -30,7 +30,7 @@ func TestHealthEndpoint(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/health", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -51,8 +51,8 @@ func TestMenuEndpoints(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
 
-	t.Run("GET /menu returns 8 dishes with meta block", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/menu", nil)
+	t.Run("GET /v1/dishes returns 8 dishes with meta block", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/dishes", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -78,8 +78,8 @@ func TestMenuEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("GET /menu filters and sorts by query string", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/menu?category=vegetarian&fasting=true&sort=-price_santim", nil)
+	t.Run("GET /v1/dishes filters and sorts by query string", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/dishes?category=vegetarian&fasting=true&sort=-price_santim", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -110,8 +110,8 @@ func TestMenuEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("GET /menu rejects invalid bool and invalid sort", func(t *testing.T) {
-		for _, target := range []string{"/menu?fasting=maybe", "/menu?available=nope", "/menu?sort=unknown"} {
+	t.Run("GET /v1/dishes rejects invalid bool and invalid sort", func(t *testing.T) {
+		for _, target := range []string{"/v1/dishes?fasting=maybe", "/v1/dishes?available=nope", "/v1/dishes?sort=unknown"} {
 			req := httptest.NewRequest(http.MethodGet, target, nil)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
@@ -129,8 +129,8 @@ func TestMenuEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("GET /menu/1 returns Shiro Tegabino", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/menu/1", nil)
+	t.Run("GET /v1/dishes/1 returns Shiro Tegabino", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/dishes/1", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -149,8 +149,8 @@ func TestMenuEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("GET /menu/999 returns 404 envelope", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/menu/999", nil)
+	t.Run("GET /v1/dishes/999 returns 404 envelope", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/dishes/999", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -167,8 +167,8 @@ func TestMenuEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("GET /menu/abc returns 400 envelope", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/menu/abc", nil)
+	t.Run("GET /v1/dishes/abc returns 400 envelope", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/dishes/abc", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -190,9 +190,9 @@ func TestOrderEndpoints(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
 
-	t.Run("POST /orders then GET /orders/{id}", func(t *testing.T) {
+	t.Run("POST /v1/orders then GET /v1/orders/{id}", func(t *testing.T) {
 		payload := `{"customer":"Abebe Bikila","items":[{"dish_id":1,"quantity":2},{"dish_id":5,"quantity":1}]}`
-		req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader(payload))
+		req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -202,8 +202,8 @@ func TestOrderEndpoints(t *testing.T) {
 		}
 
 		loc := rec.Header().Get("Location")
-		if !strings.HasPrefix(loc, "/orders/ord_") {
-			t.Fatalf("Location header = %q, want prefix '/orders/ord_'", loc)
+		if !strings.HasPrefix(loc, "/v1/orders/ord_") {
+			t.Fatalf("Location header = %q, want prefix '/v1/orders/ord_'", loc)
 		}
 
 		var raw struct {
@@ -246,8 +246,8 @@ func TestOrderEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("GET /orders/ord_missing returns 404 envelope", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/orders/ord_missing", nil)
+	t.Run("GET /v1/orders/ord_missing returns 404 envelope", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/orders/ord_missing", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -277,7 +277,7 @@ func TestOrderEndpoints(t *testing.T) {
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader(tc.body))
+				req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(tc.body))
 				req.Header.Set("Content-Type", "application/json")
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, req)
@@ -289,9 +289,9 @@ func TestOrderEndpoints(t *testing.T) {
 		}
 	})
 
-	t.Run("POST /orders unknown dish returns 404 envelope", func(t *testing.T) {
+	t.Run("POST /v1/orders unknown dish returns 404 envelope", func(t *testing.T) {
 		payload := `{"customer":"Abebe","items":[{"dish_id":999,"quantity":1}]}`
-		req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader(payload))
+		req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -327,7 +327,7 @@ func TestCatchAllAndMethodNotAllowedEnvelopes(t *testing.T) {
 	})
 
 	t.Run("Method not allowed returns 405 JSON envelope", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/health", nil)
+		req := httptest.NewRequest(http.MethodPost, "/v1/health", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -353,7 +353,7 @@ func TestConcurrentOrdersAndMenu(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			req := httptest.NewRequest(http.MethodGet, "/menu?sort=-price_santim", nil)
+			req := httptest.NewRequest(http.MethodGet, "/v1/dishes?sort=-price_santim", nil)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
@@ -363,7 +363,7 @@ func TestConcurrentOrdersAndMenu(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			payload := `{"customer":"Tester","items":[{"dish_id":2,"quantity":1}]}`
-			req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader(payload))
+			req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(payload))
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusCreated {

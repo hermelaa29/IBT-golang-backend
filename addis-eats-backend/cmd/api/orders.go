@@ -25,7 +25,7 @@ func (app *application) createOrderHandler(w http.ResponseWriter, r *http.Reques
 		app.orderErrorResponse(w, r, err)
 		return
 	}
-	headers := http.Header{"Location": []string{"/orders/" + ord.ID}}
+	headers := http.Header{"Location": []string{"/v1/orders/" + ord.ID}}
 	if err := app.writeJSON(w, http.StatusCreated, envelope{"order": ord}, headers); err != nil {
 		app.serverErrorResponse(w, r, err)
 	}
