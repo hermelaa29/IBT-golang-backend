@@ -25,7 +25,7 @@ func (app *application) createOrderHandler(w http.ResponseWriter, r *http.Reques
 		app.orderErrorResponse(w, r, err)
 		return
 	}
-	headers := http.Header{"Location": []string{"/orders/" + ord.ID}}
+	headers := http.Header{"Location": []string{"/v1/orders/" + ord.ID}}
 	if err := app.writeJSON(w, http.StatusCreated, envelope{"order": ord}, headers); err != nil {
 		app.serverErrorResponse(w, r, err)
 	}
@@ -43,6 +43,27 @@ func (app *application) getOrderHandler(w http.ResponseWriter, r *http.Request) 
 		app.orderErrorResponse(w, r, err)
 		return
 	}
+	headers := http.Header{"Cache-Control": []string{"private, no-cache"}}
+	if err := app.writeJSON(w, http.StatusOK, envelope{"order": ord}, headers); err != nil {
+		app.serverErrorResponse(w, r, err)
+	}
+}
+
+// updateOrderStatusHandler validates a status update and returns 409 on illegal transitions.
+func (app *application) updateOrderStatusHandler(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var input struct {
+		Status string `json:"status"`
+	}
+	if err := app.readJSON(w, r, &input); err != nil {
+		app.errorResponse(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	ord, err := app.orders.UpdateStatus(id, input.Status)
+	if err != nil {
+		app.orderErrorResponse(w, r, err)
+		return
+	}
 	if err := app.writeJSON(w, http.StatusOK, envelope{"order": ord}, nil); err != nil {
 		app.serverErrorResponse(w, r, err)
 	}
@@ -54,7 +75,7 @@ func (app *application) orderErrorResponse(w http.ResponseWriter, r *http.Reques
 		app.errorResponse(w, r, http.StatusNotFound, err.Error())
 	case errors.Is(err, order.ErrInvalidOrder):
 		app.errorResponse(w, r, http.StatusBadRequest, err.Error())
-	case errors.Is(err, order.ErrUnavailable):
+	case errors.Is(err, order.ErrUnavailable), errors.Is(err, order.ErrIllegalTransition):
 		app.errorResponse(w, r, http.StatusConflict, err.Error())
 	default:
 		app.serverErrorResponse(w, r, err)

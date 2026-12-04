@@ -1,0 +1,65 @@
+# Addis Eats API (`addis-eats-api`)
+
+Versioned (`/v1`) REST API for Addis Eats dishes and orders, backed by thread-safe `menu.DishReader` and `order.Store` in-memory stores.
+
+## Project Structure
+
+```text
+addis-eats-backend/
+├── cmd/
+│   └── api/
+│       ├── main.go       # Entrypoint
+│       ├── app.go        # application struct, http.Server timeouts & API_ADDR
+│       ├── routes.go     # /v1 resource-grouped routes, recoverPanic & catchAllErrors
+│       ├── health.go     # healthHandler
+│       ├── menu.go       # getMenuHandler, getDishHandler & whitelisted query parser
+│       ├── orders.go     # createOrderHandler, getOrderHandler, updateOrderStatusHandler
+│       ├── helpers.go    # writeJSON, errorResponse, readID, readString, readBool, readSort, readInt, validateQueryParams, readJSON
+│       └── api_test.go   # Unit, HTTP handler, pagination, state-transition & concurrency tests
+├── internal/
+│   ├── menu/
+│   │   ├── models.go     # Dish, Filter & Metadata (pagination)
+│   │   └── store.go      # DishReader interface & sync.RWMutex memoryStore
+│   └── order/
+│       ├── models.go     # Order, OrderItem, ItemInput (RFC 3339 timestamps)
+│       └── store.go      # order.Store interface, crypto/rand IDs, santim math & status state machine
+├── go.mod
+├── requests.http
+└── README.md
+```
+
+## Endpoint Reference
+
+All responses—including `400`, `404`, `405`, `409`, and `500` errors on unrouted paths—return `Content-Type: application/json` with a top-level JSON envelope (`{"error": "..."}` on failure). All monetary values are integers in **santim**, statuses are lowercase strings, and timestamps are **RFC 3339 (UTC)**.
+
+| Method | Path | Parameters / Request Body | Success | Response Headers | Response Envelope | Errors |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/v1/health` | — | `200 OK` | `Cache-Control: no-store` | `{"status": "available", "environment": "development", "version": "1.0.0"}` | `405`, `500` |
+| `GET` | `/v1/dishes` | Query (whitelisted): `category` (string, default `""`), `fasting` (`true`/`false`), `available` (`true`/`false`), `sort` (`id`, `-id`, `price_santim`, `-price_santim`, `name`, `-name`, default `id`), `page` (`1..1000`, default `1`), `page_size` (`1..100`, default `20`) | `200 OK` | `Cache-Control: public, max-age=60` | `{"dishes": [Dish...], "meta": {"total", "count", "page", "page_size", "total_pages", "sort"}}` | `400`, `405`, `500` |
+| `GET` | `/v1/dishes/{id}` | Path: `id` (positive integer `>= 1`) | `200 OK` | `Cache-Control: public, max-age=60` | `{"dish": Dish}` | `400`, `404`, `405`, `500` |
+| `POST` | `/v1/orders` | Body: `{"customer": "string", "items": [{"dish_id": int, "quantity": int}]}` (unknown fields rejected) | `201 Created` | `Location: /v1/orders/{id}` | `{"order": Order}` (`id`: `ord_<hex>`, `status`: `"pending"`, `total_santim`: server-computed) | `400`, `404`, `405`, `409`, `500` |
+| `GET` | `/v1/orders/{id}` | Path: `id` (string `ord_<hex>`) | `200 OK` | `Cache-Control: private, no-cache` | `{"order": Order}` | `400`, `404`, `405`, `500` |
+| `PATCH` | `/v1/orders/{id}` | Path: `id` (string `ord_<hex>`); Body: `{"status": "confirmed" \| "preparing" \| "out_for_delivery" \| "delivered" \| "cancelled"}` | `200 OK` | — | `{"order": Order}` | `400`, `404`, `405`, `409`, `500` |
+| `*` | `/*` (unrouted) | — | — | — | `{"error": "the requested resource could not be found"}` | `404` |
+
+### Order Status State Machine (`PATCH /v1/orders/{id}`)
+
+| Current Status | Allowed Next Statuses | Illegal Transition Response |
+| :--- | :--- | :--- |
+| `pending` | `confirmed`, `cancelled` | `409 Conflict` |
+| `confirmed` | `preparing`, `cancelled` | `409 Conflict` |
+| `preparing` | `out_for_delivery` | `409 Conflict` |
+| `out_for_delivery` | `delivered` | `409 Conflict` |
+| `delivered` | *(none — terminal)* | `409 Conflict` |
+| `cancelled` | *(none — terminal)* | `409 Conflict` |
+
+## Known Gaps
+
+- **Order-ownership hole**: `GET /v1/orders/{id}` and `PATCH /v1/orders/{id}` have no authentication or caller-ownership check—anyone who possesses or guesses an order ID can read or transition that order. Ownership enforcement requires authentication middleware and user identity checks in a future milestone.
+
+## Running & Testing
+
+```bash
+go test -v ./...
+go run ./cmd/api
+```

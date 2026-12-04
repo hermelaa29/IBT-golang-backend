@@ -103,6 +103,36 @@ func (app *application) readSort(qs url.Values, key, defaultValue string, allowL
 	return "", fmt.Errorf("invalid sort value %q: allowed values are %s", s, strings.Join(allowList, ", "))
 }
 
+// readInt parses a bounded integer query parameter, returning defaultValue when absent.
+func (app *application) readInt(qs url.Values, key string, defaultValue, minValue, maxValue int) (int, error) {
+	s := strings.TrimSpace(qs.Get(key))
+	if s == "" {
+		return defaultValue, nil
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer value for %q: %q", key, s)
+	}
+	if v < minValue || v > maxValue {
+		return 0, fmt.Errorf("%q must be between %d and %d", key, minValue, maxValue)
+	}
+	return v, nil
+}
+
+// validateQueryParams rejects any query parameter not present in the allow-list.
+func (app *application) validateQueryParams(qs url.Values, allowed ...string) error {
+	allowSet := make(map[string]struct{}, len(allowed))
+	for _, k := range allowed {
+		allowSet[k] = struct{}{}
+	}
+	for k := range qs {
+		if _, ok := allowSet[k]; !ok {
+			return fmt.Errorf("unknown query parameter %q", k)
+		}
+	}
+	return nil
+}
+
 // readJSON decodes a single JSON object from the request body with strict validation.
 func (app *application) readJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	const maxBytes = 1_048_576

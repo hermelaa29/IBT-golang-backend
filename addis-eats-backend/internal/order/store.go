@@ -19,12 +19,24 @@ var (
 	ErrInvalidOrder = errors.New("invalid order")
 	// ErrUnavailable is returned when a requested dish is not available.
 	ErrUnavailable = errors.New("dish unavailable")
+	// ErrIllegalTransition is returned when an order status transition is not permitted.
+	ErrIllegalTransition = errors.New("illegal order status transition")
 )
+
+var validTransitions = map[string]map[string]bool{
+	"pending":          {"confirmed": true, "cancelled": true},
+	"confirmed":        {"preparing": true, "cancelled": true},
+	"preparing":        {"out_for_delivery": true},
+	"out_for_delivery": {"delivered": true},
+	"delivered":        {},
+	"cancelled":        {},
+}
 
 // Store defines the contract for persisting and retrieving orders.
 type Store interface {
 	Create(customer string, items []ItemInput) (Order, error)
 	ByID(id string) (Order, error)
+	UpdateStatus(id, status string) (Order, error)
 }
 
 // memoryStore provides an in-memory implementation of Store protected by a sync.RWMutex.
@@ -92,13 +104,15 @@ func (s *memoryStore) Create(customer string, items []ItemInput) (Order, error) 
 		return Order{}, fmt.Errorf("failed to generate order id: %w", err)
 	}
 
+	now := time.Now().UTC()
 	ord := Order{
 		ID:          id,
 		Customer:    trimmedCustomer,
 		Items:       orderItems,
 		TotalSantim: totalSantim,
 		Status:      "pending",
-		CreatedAt:   time.Now().UTC(),
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
 
 	s.mu.Lock()
@@ -117,6 +131,31 @@ func (s *memoryStore) ByID(id string) (Order, error) {
 	if !exists {
 		return Order{}, ErrNotFound
 	}
+	return ord, nil
+}
+
+// UpdateStatus validates and applies a state transition to an existing order.
+func (s *memoryStore) UpdateStatus(id, status string) (Order, error) {
+	nextStatus := strings.TrimSpace(status)
+	if _, ok := validTransitions[nextStatus]; !ok {
+		return Order{}, fmt.Errorf("%w: unknown status %q", ErrInvalidOrder, nextStatus)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	ord, exists := s.orders[id]
+	if !exists {
+		return Order{}, ErrNotFound
+	}
+
+	if !validTransitions[ord.Status][nextStatus] {
+		return Order{}, fmt.Errorf("%w: cannot transition from %q to %q", ErrIllegalTransition, ord.Status, nextStatus)
+	}
+
+	ord.Status = nextStatus
+	ord.UpdatedAt = time.Now().UTC()
+	s.orders[id] = ord
 	return ord, nil
 }
 

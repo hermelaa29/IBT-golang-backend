@@ -10,15 +10,16 @@ func (app *application) routes() http.Handler {
 	mux := http.NewServeMux()
 
 	// Health
-	mux.HandleFunc("GET /health", app.healthHandler)
+	mux.HandleFunc("GET /v1/health", app.healthHandler)
 
-	// Menu
-	mux.HandleFunc("GET /menu", app.getMenuHandler)
-	mux.HandleFunc("GET /menu/{id}", app.getDishHandler)
+	// Dishes
+	mux.HandleFunc("GET /v1/dishes", app.getMenuHandler)
+	mux.HandleFunc("GET /v1/dishes/{id}", app.getDishHandler)
 
 	// Orders
-	mux.HandleFunc("POST /orders", app.createOrderHandler)
-	mux.HandleFunc("GET /orders/{id}", app.getOrderHandler)
+	mux.HandleFunc("POST /v1/orders", app.createOrderHandler)
+	mux.HandleFunc("GET /v1/orders/{id}", app.getOrderHandler)
+	mux.HandleFunc("PATCH /v1/orders/{id}", app.updateOrderStatusHandler)
 
 	// Catch-all for unrouted paths and method-not-allowed responses
 	return app.recoverPanic(app.catchAllErrors(mux))
