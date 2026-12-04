@@ -44,19 +44,30 @@ func TestRecoverPanicNilMap(t *testing.T) {
 	}
 }
 
-// Test 2: requestID + logRequest log every request once with real status, duration, and request_id,
-// without leaking sensitive query strings, headers, or bodies.
+// Test 2: requestID + logRequest emit valid JSON with real status, numeric duration_ms,
+// request_id, level policy (health at DEBUG, 404 at WARN), and no sensitive data.
 func TestRequestIDAndLogRequest(t *testing.T) {
 	var logBuf bytes.Buffer
 	dishes := menu.NewMemoryStore()
 	app := &application{
-		logger:      slog.New(slog.NewTextHandler(&logBuf, nil)),
+		logger:      slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo})),
 		dishes:      dishes,
 		orders:      order.NewMemoryStore(dishes),
 		corsOrigins: []string{"http://localhost:3000"},
 	}
 
 	handler := app.routes()
+
+	// Health check at INFO level should not emit any log line
+	healthReq := httptest.NewRequest(http.MethodGet, "/v1/health", nil)
+	healthRec := httptest.NewRecorder()
+	handler.ServeHTTP(healthRec, healthReq)
+	if healthRec.Code != http.StatusOK {
+		t.Fatalf("health status = %d, want 200", healthRec.Code)
+	}
+	if logBuf.Len() != 0 {
+		t.Fatalf("expected /v1/health not to log at INFO level, got: %s", logBuf.String())
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/dishes/999?secret_token=supersecret", nil)
 	req.Header.Set("Authorization", "Bearer top-secret-jwt")
@@ -72,20 +83,31 @@ func TestRequestIDAndLogRequest(t *testing.T) {
 		t.Fatalf("X-Request-ID = %q, want prefix 'req_'", reqID)
 	}
 
-	logOutput := logBuf.String()
-	lines := strings.Split(strings.TrimSpace(logOutput), "\n")
+	logOutput := strings.TrimSpace(logBuf.String())
+	lines := strings.Split(logOutput, "\n")
 	if len(lines) != 1 {
 		t.Fatalf("expected 1 log line, got %d:\n%s", len(lines), logOutput)
 	}
-	line := lines[0]
-	for _, want := range []string{"request_id=" + reqID, "method=GET", "path=/v1/dishes/999", "status=404", "duration_ms="} {
-		if !strings.Contains(line, want) {
-			t.Errorf("log line %q missing %q", line, want)
-		}
+
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &parsed); err != nil {
+		t.Fatalf("log line is not valid JSON: %v\nline: %s", err, lines[0])
+	}
+	if parsed["request_id"] != reqID {
+		t.Errorf("request_id = %v, want %q", parsed["request_id"], reqID)
+	}
+	if parsed["level"] != "WARN" {
+		t.Errorf("level = %v, want 'WARN'", parsed["level"])
+	}
+	if parsed["status"] != float64(http.StatusNotFound) {
+		t.Errorf("status = %v, want 404", parsed["status"])
+	}
+	if _, ok := parsed["duration_ms"].(float64); !ok {
+		t.Errorf("duration_ms = %T (%v), want JSON number", parsed["duration_ms"], parsed["duration_ms"])
 	}
 	for _, secret := range []string{"supersecret", "top-secret-jwt", "Authorization"} {
-		if strings.Contains(line, secret) {
-			t.Errorf("log line leaked sensitive data %q: %s", secret, line)
+		if strings.Contains(lines[0], secret) {
+			t.Errorf("log line leaked sensitive data %q: %s", secret, lines[0])
 		}
 	}
 }
@@ -138,4 +160,53 @@ func TestSecureHeadersAndCORS(t *testing.T) {
 			t.Errorf("X-Content-Type-Options = %q, want 'nosniff'", got)
 		}
 	})
+}
+
+func TestSwaggerAndOpenAPISpec(t *testing.T) {
+	app := newTestApp()
+	handler := app.routes()
+
+	uiReq := httptest.NewRequest(http.MethodGet, "/swagger", nil)
+	uiRec := httptest.NewRecorder()
+	handler.ServeHTTP(uiRec, uiReq)
+	if uiRec.Code != http.StatusOK {
+		t.Fatalf("GET /swagger status = %d, want 200", uiRec.Code)
+	}
+	if !strings.Contains(uiRec.Body.String(), "/swagger/openapi.json") {
+		t.Errorf("Swagger HTML does not reference /swagger/openapi.json")
+	}
+
+	specReq := httptest.NewRequest(http.MethodGet, "/swagger/openapi.json", nil)
+	specRec := httptest.NewRecorder()
+	handler.ServeHTTP(specRec, specReq)
+	if specRec.Code != http.StatusOK {
+		t.Fatalf("GET /swagger/openapi.json status = %d, want 200", specRec.Code)
+	}
+
+	var spec struct {
+		Paths map[string]map[string]any `json:"paths"`
+	}
+	if err := json.NewDecoder(specRec.Body).Decode(&spec); err != nil {
+		t.Fatalf("openapi.json is invalid JSON: %v", err)
+	}
+
+	requiredOps := map[string][]string{
+		"/v1/health":      {"get"},
+		"/v1/dishes":      {"get"},
+		"/v1/dishes/{id}": {"get"},
+		"/v1/orders":      {"post"},
+		"/v1/orders/{id}": {"get", "patch"},
+	}
+	for path, methods := range requiredOps {
+		ops, ok := spec.Paths[path]
+		if !ok {
+			t.Errorf("openapi.json missing path %q", path)
+			continue
+		}
+		for _, m := range methods {
+			if _, ok := ops[m]; !ok {
+				t.Errorf("openapi.json path %q missing method %q", path, m)
+			}
+		}
+	}
 }

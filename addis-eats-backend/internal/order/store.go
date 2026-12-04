@@ -124,7 +124,7 @@ func (s *memoryStore) Create(input CreateInput) (Order, error) {
 	ord := Order{
 		ID:          id,
 		Customer:    customer,
-		Phone:       phone,
+		Phone:       validator.Phone(phone),
 		Area:        area,
 		Items:       orderItems,
 		TotalSantim: totalSantim,

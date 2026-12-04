@@ -76,7 +76,7 @@ func (app *application) handleError(w http.ResponseWriter, r *http.Request, err 
 
 func (app *application) writeEnvelopeError(w http.ResponseWriter, r *http.Request, status int, env envelope) {
 	if err := app.writeJSON(w, status, env, nil); err != nil {
-		app.logger.Error("failed to write error response", "error", err, "path", r.URL.Path)
+		app.loggerFor(r).Error("failed to write error response", "error", err, "path", r.URL.Path)
 		w.WriteHeader(http.StatusInternalServerError)
 	}
 }
@@ -88,7 +88,7 @@ func (app *application) errorResponse(w http.ResponseWriter, r *http.Request, st
 
 // serverErrorResponse logs an unexpected error and returns a 500 JSON envelope.
 func (app *application) serverErrorResponse(w http.ResponseWriter, r *http.Request, err error) {
-	app.logger.Error("unexpected server error", "error", err, "method", r.Method, "path", r.URL.Path)
+	app.loggerFor(r).Error("unexpected server error", "error", err, "method", r.Method, "path", r.URL.Path)
 	app.errorResponse(w, r, http.StatusInternalServerError, "the server encountered a problem")
 }
 
