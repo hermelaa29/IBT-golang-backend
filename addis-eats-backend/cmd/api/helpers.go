@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -43,14 +44,63 @@ func (app *application) errorResponse(w http.ResponseWriter, r *http.Request, st
 	}
 }
 
-// readIDParam extracts and parses the numeric "id" wildcard from the URL path.
-func (app *application) readIDParam(r *http.Request) (int, error) {
+// serverErrorResponse logs an unexpected error and returns a 500 JSON envelope.
+func (app *application) serverErrorResponse(w http.ResponseWriter, r *http.Request, err error) {
+	app.logger.Error("unexpected server error", "error", err, "method", r.Method, "path", r.URL.Path)
+	app.errorResponse(w, r, http.StatusInternalServerError, "the server encountered a problem")
+}
+
+// notFoundResponse returns a 404 JSON envelope for unrouted or missing resources.
+func (app *application) notFoundResponse(w http.ResponseWriter, r *http.Request) {
+	app.errorResponse(w, r, http.StatusNotFound, "the requested resource could not be found")
+}
+
+// methodNotAllowedResponse returns a 405 JSON envelope for unsupported HTTP methods.
+func (app *application) methodNotAllowedResponse(w http.ResponseWriter, r *http.Request) {
+	app.errorResponse(w, r, http.StatusMethodNotAllowed, "method not allowed")
+}
+
+// readID extracts and parses the numeric "id" wildcard from the URL path.
+func (app *application) readID(r *http.Request) (int, error) {
 	idStr := r.PathValue("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil || id < 1 {
 		return 0, errors.New("invalid id parameter: must be a positive integer")
 	}
 	return id, nil
+}
+
+// readString returns a trimmed query parameter or defaultValue when absent.
+func (app *application) readString(qs url.Values, key, defaultValue string) string {
+	s := strings.TrimSpace(qs.Get(key))
+	if s == "" {
+		return defaultValue
+	}
+	return s
+}
+
+// readBool parses an optional boolean query parameter, returning nil when absent.
+func (app *application) readBool(qs url.Values, key string) (*bool, error) {
+	s := strings.TrimSpace(qs.Get(key))
+	if s == "" {
+		return nil, nil
+	}
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return nil, fmt.Errorf("invalid boolean value for %q: %q", key, s)
+	}
+	return &v, nil
+}
+
+// readSort validates a sort query parameter against an explicit allow-list.
+func (app *application) readSort(qs url.Values, key, defaultValue string, allowList ...string) (string, error) {
+	s := app.readString(qs, key, defaultValue)
+	for _, allowed := range allowList {
+		if s == allowed {
+			return s, nil
+		}
+	}
+	return "", fmt.Errorf("invalid sort value %q: allowed values are %s", s, strings.Join(allowList, ", "))
 }
 
 // readJSON decodes a single JSON object from the request body with strict validation.

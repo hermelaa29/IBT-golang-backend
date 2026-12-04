@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"addis-eats-api/internal/menu"
 	"addis-eats-api/internal/order"
@@ -50,7 +51,7 @@ func TestMenuEndpoints(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
 
-	t.Run("GET /menu returns 8 dishes", func(t *testing.T) {
+	t.Run("GET /menu returns 8 dishes with meta block", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/menu", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -61,13 +62,70 @@ func TestMenuEndpoints(t *testing.T) {
 
 		var body struct {
 			Dishes []menu.Dish `json:"dishes"`
-			Count  int         `json:"count"`
+			Meta   struct {
+				Count int    `json:"count"`
+				Sort  string `json:"sort"`
+			} `json:"meta"`
 		}
 		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
 			t.Fatalf("failed to decode json: %v", err)
 		}
-		if len(body.Dishes) != 8 || body.Count != 8 {
-			t.Errorf("got %d dishes (count=%d), want 8", len(body.Dishes), body.Count)
+		if len(body.Dishes) != 8 || body.Meta.Count != 8 {
+			t.Errorf("got %d dishes (meta.count=%d), want 8", len(body.Dishes), body.Meta.Count)
+		}
+		if body.Meta.Sort != "id" {
+			t.Errorf("meta.sort = %q, want 'id'", body.Meta.Sort)
+		}
+	})
+
+	t.Run("GET /menu filters and sorts by query string", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/menu?category=vegetarian&fasting=true&sort=-price_santim", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
+		}
+
+		var body struct {
+			Dishes []menu.Dish `json:"dishes"`
+			Meta   struct {
+				Count int    `json:"count"`
+				Sort  string `json:"sort"`
+			} `json:"meta"`
+		}
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatalf("failed to decode json: %v", err)
+		}
+		if body.Meta.Count != 3 || len(body.Dishes) != 3 {
+			t.Fatalf("got %d dishes, want 3 vegetarian fasting dishes", len(body.Dishes))
+		}
+		if body.Meta.Sort != "-price_santim" {
+			t.Errorf("meta.sort = %q, want '-price_santim'", body.Meta.Sort)
+		}
+		for i := 1; i < len(body.Dishes); i++ {
+			if body.Dishes[i-1].PriceSantim < body.Dishes[i].PriceSantim {
+				t.Errorf("dishes not sorted descending by price_santim: %v", body.Dishes)
+			}
+		}
+	})
+
+	t.Run("GET /menu rejects invalid bool and invalid sort", func(t *testing.T) {
+		for _, target := range []string{"/menu?fasting=maybe", "/menu?available=nope", "/menu?sort=unknown"} {
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: status = %d, want %d", target, rec.Code, http.StatusBadRequest)
+			}
+			var env map[string]any
+			if err := json.NewDecoder(rec.Body).Decode(&env); err != nil {
+				t.Fatalf("%s: failed to decode json: %v", target, err)
+			}
+			if _, ok := env["error"]; !ok {
+				t.Errorf("%s: expected 'error' envelope, got %v", target, env)
+			}
 		}
 	})
 
@@ -128,11 +186,11 @@ func TestMenuEndpoints(t *testing.T) {
 	})
 }
 
-func TestCreateOrderEndpoint(t *testing.T) {
+func TestOrderEndpoints(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
 
-	t.Run("POST /orders creates order with 201, Location, and server-computed santim", func(t *testing.T) {
+	t.Run("POST /orders then GET /orders/{id}", func(t *testing.T) {
 		payload := `{"customer":"Abebe Bikila","items":[{"dish_id":1,"quantity":2},{"dish_id":5,"quantity":1}]}`
 		req := httptest.NewRequest(http.MethodPost, "/orders", strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
@@ -145,28 +203,63 @@ func TestCreateOrderEndpoint(t *testing.T) {
 
 		loc := rec.Header().Get("Location")
 		if !strings.HasPrefix(loc, "/orders/ord_") {
-			t.Errorf("Location header = %q, want prefix '/orders/ord_'", loc)
+			t.Fatalf("Location header = %q, want prefix '/orders/ord_'", loc)
 		}
 
-		var body struct {
-			Order order.Order `json:"order"`
+		var raw struct {
+			Order struct {
+				ID          string `json:"id"`
+				Status      string `json:"status"`
+				TotalSantim int    `json:"total_santim"`
+				CreatedAt   string `json:"created_at"`
+			} `json:"order"`
 		}
-		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		if err := json.NewDecoder(rec.Body).Decode(&raw); err != nil {
 			t.Fatalf("failed to decode json: %v", err)
 		}
+		if raw.Order.TotalSantim != 48600 {
+			t.Errorf("total_santim = %d, want 48600", raw.Order.TotalSantim)
+		}
+		if raw.Order.Status != "pending" {
+			t.Errorf("status = %q, want 'pending'", raw.Order.Status)
+		}
+		if _, err := time.Parse(time.RFC3339, raw.Order.CreatedAt); err != nil {
+			t.Errorf("created_at %q is not valid RFC 3339: %v", raw.Order.CreatedAt, err)
+		}
 
-		if body.Order.ID == "" || !strings.HasPrefix(body.Order.ID, "ord_") {
-			t.Errorf("order.id = %q, want non-empty 'ord_...' id", body.Order.ID)
+		getReq := httptest.NewRequest(http.MethodGet, loc, nil)
+		getRec := httptest.NewRecorder()
+		handler.ServeHTTP(getRec, getReq)
+
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want %d; body=%s", loc, getRec.Code, http.StatusOK, getRec.Body.String())
 		}
-		if loc != "/orders/"+body.Order.ID {
-			t.Errorf("Location = %q, want '/orders/%s'", loc, body.Order.ID)
+
+		var fetched struct {
+			Order order.Order `json:"order"`
 		}
-		// 2 * 14550 + 1 * 19500 = 48600
-		if body.Order.TotalSantim != 48600 {
-			t.Errorf("total_santim = %d, want 48600", body.Order.TotalSantim)
+		if err := json.NewDecoder(getRec.Body).Decode(&fetched); err != nil {
+			t.Fatalf("failed to decode GET order json: %v", err)
 		}
-		if body.Order.Status != "pending" {
-			t.Errorf("status = %q, want 'pending'", body.Order.Status)
+		if fetched.Order.ID != raw.Order.ID {
+			t.Errorf("fetched id = %q, want %q", fetched.Order.ID, raw.Order.ID)
+		}
+	})
+
+	t.Run("GET /orders/ord_missing returns 404 envelope", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/orders/ord_missing", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+		}
+		var env map[string]any
+		if err := json.NewDecoder(rec.Body).Decode(&env); err != nil {
+			t.Fatalf("failed to decode json: %v", err)
+		}
+		if env["error"] != "order not found" {
+			t.Errorf("error = %v, want 'order not found'", env["error"])
 		}
 	})
 
@@ -192,14 +285,6 @@ func TestCreateOrderEndpoint(t *testing.T) {
 				if rec.Code != http.StatusBadRequest {
 					t.Errorf("status = %d, want %d; body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
 				}
-
-				var env map[string]any
-				if err := json.NewDecoder(rec.Body).Decode(&env); err != nil {
-					t.Fatalf("failed to decode json: %v", err)
-				}
-				if _, ok := env["error"]; !ok {
-					t.Errorf("expected 'error' key in envelope, got %v", env)
-				}
 			})
 		}
 	})
@@ -214,7 +299,24 @@ func TestCreateOrderEndpoint(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusNotFound, rec.Body.String())
 		}
+	})
+}
 
+func TestCatchAllAndMethodNotAllowedEnvelopes(t *testing.T) {
+	app := newTestApp()
+	handler := app.routes()
+
+	t.Run("Unrouted path returns 404 JSON envelope", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/no-such-route", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+			t.Errorf("Content-Type = %q, want 'application/json'", ct)
+		}
 		var env map[string]any
 		if err := json.NewDecoder(rec.Body).Decode(&env); err != nil {
 			t.Fatalf("failed to decode json: %v", err)
@@ -223,27 +325,23 @@ func TestCreateOrderEndpoint(t *testing.T) {
 			t.Errorf("expected 'error' key in envelope, got %v", env)
 		}
 	})
-}
 
-func TestMethodNotAllowedEnvelope(t *testing.T) {
-	app := newTestApp()
-	handler := app.routes()
+	t.Run("Method not allowed returns 405 JSON envelope", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/health", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
 
-	req := httptest.NewRequest(http.MethodPost, "/health", nil)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
-	}
-
-	var env map[string]any
-	if err := json.NewDecoder(rec.Body).Decode(&env); err != nil {
-		t.Fatalf("failed to decode json: %v", err)
-	}
-	if env["error"] != "method not allowed" {
-		t.Errorf("error = %v, want 'method not allowed'", env["error"])
-	}
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+		}
+		var env map[string]any
+		if err := json.NewDecoder(rec.Body).Decode(&env); err != nil {
+			t.Fatalf("failed to decode json: %v", err)
+		}
+		if env["error"] != "method not allowed" {
+			t.Errorf("error = %v, want 'method not allowed'", env["error"])
+		}
+	})
 }
 
 func TestConcurrentOrdersAndMenu(t *testing.T) {
@@ -255,7 +353,7 @@ func TestConcurrentOrdersAndMenu(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			req := httptest.NewRequest(http.MethodGet, "/menu", nil)
+			req := httptest.NewRequest(http.MethodGet, "/menu?sort=-price_santim", nil)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {

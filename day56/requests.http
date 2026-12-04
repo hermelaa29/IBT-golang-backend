@@ -1,0 +1,43 @@
+@baseUrl = http://localhost:8080
+
+### 1. Health check (200 OK)
+GET {{baseUrl}}/health
+
+### 2. List all menu dishes with meta block (200 OK)
+GET {{baseUrl}}/menu
+
+### 3. Filter and sort menu dishes (200 OK)
+GET {{baseUrl}}/menu?category=vegetarian&fasting=true&sort=-price_santim
+
+### 4. Invalid sort parameter (400 Bad Request)
+GET {{baseUrl}}/menu?sort=invalid
+
+### 5. Get single dish by ID (200 OK)
+GET {{baseUrl}}/menu/1
+
+### 6. Get non-existent dish (404 Not Found)
+GET {{baseUrl}}/menu/999
+
+### 7. Get dish with malformed ID (400 Bad Request)
+GET {{baseUrl}}/menu/abc
+
+### 8. Create a valid order (201 Created + Location header)
+POST {{baseUrl}}/orders
+Content-Type: application/json
+
+{
+  "customer": "Abebe Bikila",
+  "items": [
+    { "dish_id": 1, "quantity": 2 },
+    { "dish_id": 5, "quantity": 1 }
+  ]
+}
+
+### 9. Get order by ID (200 OK - replace ord_... with Location ID from #8)
+GET {{baseUrl}}/orders/ord_replace_me
+
+### 10. Get unknown order (404 Not Found)
+GET {{baseUrl}}/orders/ord_missing
+
+### 11. Unrouted path catch-all (404 Not Found JSON envelope)
+GET {{baseUrl}}/does-not-exist
