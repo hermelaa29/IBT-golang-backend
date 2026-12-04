@@ -1,6 +1,12 @@
 package validator
 
-import "testing"
+import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"testing"
+)
 
 func TestValidatorCheckAndValid(t *testing.T) {
 	v := New()
@@ -84,5 +90,25 @@ func TestNormalizeArea(t *testing.T) {
 		if got := NormalizeArea(tc.in); got != tc.want {
 			t.Errorf("NormalizeArea(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestPhoneLogValueRedaction(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	phone := Phone("+251911223344")
+
+	logger.Info("order created", "phone", phone)
+
+	out := buf.String()
+	if strings.Contains(out, "251911223344") || strings.Contains(out, "0911223344") {
+		t.Fatalf("log output leaked phone number: %s", out)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &parsed); err != nil {
+		t.Fatalf("expected valid JSON log line, got error: %v", err)
+	}
+	if parsed["phone"] != "[REDACTED]" {
+		t.Errorf("phone log value = %v, want '[REDACTED]'", parsed["phone"])
 	}
 }

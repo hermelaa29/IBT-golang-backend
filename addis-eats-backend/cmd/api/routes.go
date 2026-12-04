@@ -25,6 +25,11 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("GET /v1/orders/{id}", app.getOrderHandler)
 	mux.HandleFunc("PATCH /v1/orders/{id}", app.updateOrderStatusHandler)
 
+	// Docs
+	mux.HandleFunc("GET /swagger", app.swaggerUIHandler)
+	mux.HandleFunc("GET /swagger/", app.swaggerUIHandler)
+	mux.HandleFunc("GET /swagger/openapi.json", app.openAPISpecHandler)
+
 	return chain(
 		app.catchAllErrors(mux),
 		app.recoverPanic,

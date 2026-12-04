@@ -40,7 +40,8 @@ func (app *application) serve() error {
 
 // run initializes dependencies and starts the server.
 func run() error {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	level := parseLogLevel(os.Getenv("LOG_LEVEL"))
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	dishes := menu.NewMemoryStore()
 	orders := order.NewMemoryStore(dishes)
 
@@ -52,6 +53,19 @@ func run() error {
 	}
 
 	return app.serve()
+}
+
+func parseLogLevel(raw string) slog.Level {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
 }
 
 func parseCORSOrigins(raw string) []string {

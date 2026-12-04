@@ -1,6 +1,10 @@
 package order
 
-import "time"
+import (
+	"time"
+
+	"addis-eats-api/internal/validator"
+)
 
 // CreateInput represents the inbound payload for creating an order.
 type CreateInput struct {
@@ -28,9 +32,9 @@ type OrderItem struct {
 // Order represents a customer order with normalized contact fields and server-computed santim totals.
 type Order struct {
 	ID          string      `json:"id"`
-	Customer    string      `json:"customer"`
-	Phone       string      `json:"phone"`
-	Area        string      `json:"area"`
+	Customer    string          `json:"customer"`
+	Phone       validator.Phone `json:"phone"`
+	Area        string          `json:"area"`
 	Items       []OrderItem `json:"items"`
 	TotalSantim int         `json:"total_santim"`
 	Status      string      `json:"status"`

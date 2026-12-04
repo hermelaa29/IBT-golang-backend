@@ -1,11 +1,20 @@
 package validator
 
 import (
+	"log/slog"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
+
+// Phone represents a normalized Ethiopian phone number that redacts itself in structured logs.
+type Phone string
+
+// LogValue implements slog.LogValuer so phone numbers never appear in log output.
+func (p Phone) LogValue() slog.Value {
+	return slog.StringValue("[REDACTED]")
+}
 
 // Validator collects field-level validation errors keyed by JSON field name.
 type Validator struct {

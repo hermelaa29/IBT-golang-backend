@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,7 +13,10 @@ import (
 
 type contextKey string
 
-const requestIDContextKey contextKey = "request_id"
+const (
+	requestIDContextKey contextKey = "request_id"
+	loggerContextKey    contextKey = "logger"
+)
 
 type middleware func(http.Handler) http.Handler
 
@@ -30,7 +34,7 @@ func (app *application) recoverPanic(next http.Handler) http.Handler {
 		defer func() {
 			if err := recover(); err != nil {
 				w.Header().Set("Connection", "close")
-				app.logger.Error("server panic recovered", "error", err, "path", r.URL.Path)
+				app.loggerFor(r).Error("server panic recovered", "error", err, "path", r.URL.Path)
 				app.errorResponse(w, r, http.StatusInternalServerError, "the server encountered an unexpected error")
 			}
 		}()
@@ -40,7 +44,7 @@ func (app *application) recoverPanic(next http.Handler) http.Handler {
 }
 
 // requestID propagates a safe inbound X-Request-ID or generates one via crypto/rand,
-// attaches it to the request context, and writes it to the X-Request-ID response header.
+// attaches it and a correlated child logger to the request context, and sets X-Request-ID.
 func (app *application) requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := sanitizeRequestID(r.Header.Get("X-Request-ID"))
@@ -49,13 +53,23 @@ func (app *application) requestID(next http.Handler) http.Handler {
 		}
 
 		w.Header().Set("X-Request-ID", id)
+		reqLogger := app.logger.With("request_id", id)
 		ctx := context.WithValue(r.Context(), requestIDContextKey, id)
+		ctx = context.WithValue(ctx, loggerContextKey, reqLogger)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
+// loggerFor returns the request-scoped logger with request_id, or the base logger.
+func (app *application) loggerFor(r *http.Request) *slog.Logger {
+	if l, ok := r.Context().Value(loggerContextKey).(*slog.Logger); ok && l != nil {
+		return l
+	}
+	return app.logger
+}
+
 // logRequest records one structured log line per request with its real status code,
-// duration, and request_id, omitting query strings, headers, and bodies.
+// numeric duration_ms, and request_id, applying a level policy so /v1/health does not flood INFO.
 func (app *application) logRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -63,14 +77,25 @@ func (app *application) logRequest(next http.Handler) http.Handler {
 
 		next.ServeHTTP(rec, r)
 
-		reqID, _ := r.Context().Value(requestIDContextKey).(string)
-		app.logger.Info("http request",
-			"request_id", reqID,
+		logger := app.loggerFor(r)
+		durationMS := float64(time.Since(start).Microseconds()) / 1000.0
+		attrs := []any{
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,
-			"duration_ms", time.Since(start).Milliseconds(),
-		)
+			"duration_ms", durationMS,
+		}
+
+		switch {
+		case rec.status >= http.StatusInternalServerError:
+			logger.Error("http request", attrs...)
+		case rec.status >= http.StatusBadRequest:
+			logger.Warn("http request", attrs...)
+		case r.URL.Path == "/v1/health":
+			logger.Debug("http request", attrs...)
+		default:
+			logger.Info("http request", attrs...)
+		}
 	})
 }
 
@@ -80,7 +105,11 @@ func (app *application) secureHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'")
+		if strings.HasPrefix(r.URL.Path, "/swagger") {
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data:")
+		} else {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'")
+		}
 
 		next.ServeHTTP(w, r)
 	})
