@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"net/http"
 
 	"addis-eats-api/internal/menu"
@@ -16,40 +15,32 @@ var (
 func (app *application) getMenuHandler(w http.ResponseWriter, r *http.Request) {
 	filter, err := app.parseDishFilter(r)
 	if err != nil {
-		app.errorResponse(w, r, http.StatusBadRequest, err.Error())
+		app.handleError(w, r, err)
 		return
 	}
 	dishes, meta, err := app.dishes.List(filter)
 	if err != nil {
-		app.serverErrorResponse(w, r, err)
+		app.handleError(w, r, err)
 		return
 	}
 	headers := http.Header{"Cache-Control": []string{"public, max-age=60"}}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"dishes": dishes, "meta": meta}, headers); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.ok(w, r, envelope{"dishes": dishes, "meta": meta}, headers)
 }
 
-// getDishHandler returns a single dish by ID or a 400/404 JSON envelope.
+// getDishHandler returns a single dish by ID or routes errors through handleError.
 func (app *application) getDishHandler(w http.ResponseWriter, r *http.Request) {
 	id, err := app.readID(r)
 	if err != nil {
-		app.errorResponse(w, r, http.StatusBadRequest, err.Error())
+		app.handleError(w, r, err)
 		return
 	}
 	dish, err := app.dishes.ByID(id)
 	if err != nil {
-		if errors.Is(err, menu.ErrNotFound) {
-			app.errorResponse(w, r, http.StatusNotFound, "dish not found")
-			return
-		}
-		app.serverErrorResponse(w, r, err)
+		app.handleError(w, r, err)
 		return
 	}
 	headers := http.Header{"Cache-Control": []string{"public, max-age=60"}}
-	if err := app.writeJSON(w, http.StatusOK, envelope{"dish": dish}, headers); err != nil {
-		app.serverErrorResponse(w, r, err)
-	}
+	app.ok(w, r, envelope{"dish": dish}, headers)
 }
 
 func (app *application) parseDishFilter(r *http.Request) (menu.Filter, error) {

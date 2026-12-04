@@ -21,22 +21,35 @@ GET {{baseUrl}}/v1/dishes/999
 ### 7. Get dish with malformed ID (400 Bad Request)
 GET {{baseUrl}}/v1/dishes/abc
 
-### 8. Create a valid order (201 Created + Location: /v1/orders/<id>)
+### 8. Create a valid order with phone & area normalization (201 Created + Location)
 POST {{baseUrl}}/v1/orders
 Content-Type: application/json
 
 {
   "customer": "Abebe Bikila",
+  "phone": "0911-22-33-44",
+  "area": "  bole   medhanialem  ",
   "items": [
     { "dish_id": 1, "quantity": 2 },
     { "dish_id": 5, "quantity": 1 }
   ]
 }
 
-### 9. Get order by ID (200 OK, Cache-Control: private, no-cache)
+### 9. Validation error on POST /v1/orders (422 Unprocessable Entity with fields)
+POST {{baseUrl}}/v1/orders
+Content-Type: application/json
+
+{
+  "customer": "",
+  "phone": "123",
+  "area": "",
+  "items": []
+}
+
+### 10. Get order by ID (200 OK, Cache-Control: private, no-cache)
 GET {{baseUrl}}/v1/orders/ord_replace_me
 
-### 10. Transition order status (200 OK on pending -> confirmed)
+### 11. Transition order status (200 OK on pending -> confirmed)
 PATCH {{baseUrl}}/v1/orders/ord_replace_me
 Content-Type: application/json
 
@@ -44,7 +57,15 @@ Content-Type: application/json
   "status": "confirmed"
 }
 
-### 11. Illegal order status transition (409 Conflict on confirmed -> delivered)
+### 12. Invalid status value on PATCH (422 Unprocessable Entity with fields.status)
+PATCH {{baseUrl}}/v1/orders/ord_replace_me
+Content-Type: application/json
+
+{
+  "status": "bogus"
+}
+
+### 13. Illegal order status transition (409 Conflict on confirmed -> delivered)
 PATCH {{baseUrl}}/v1/orders/ord_replace_me
 Content-Type: application/json
 
@@ -52,5 +73,5 @@ Content-Type: application/json
   "status": "delivered"
 }
 
-### 12. Unrouted path catch-all (404 Not Found JSON envelope)
+### 14. Unrouted path catch-all (404 Not Found JSON envelope)
 GET {{baseUrl}}/v1/does-not-exist

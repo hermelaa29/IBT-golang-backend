@@ -9,7 +9,14 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"addis-eats-api/internal/menu"
+	"addis-eats-api/internal/order"
+	"addis-eats-api/internal/validator"
 )
+
+// errBadRequest marks syntax, path, or query-parameter parsing failures as 400 Bad Request.
+var errBadRequest = errors.New("bad request")
 
 // envelope defines a top-level JSON container for API responses.
 type envelope map[string]any
@@ -33,15 +40,50 @@ func (app *application) writeJSON(w http.ResponseWriter, status int, data envelo
 	return err
 }
 
-// errorResponse writes a standardized JSON error envelope across all failure cases.
-func (app *application) errorResponse(w http.ResponseWriter, r *http.Request, status int, message any) {
-	env := envelope{"error": message}
+// ok writes a 200 OK JSON envelope and routes any serialization error through handleError.
+func (app *application) ok(w http.ResponseWriter, r *http.Request, data envelope, headers http.Header) {
+	if err := app.writeJSON(w, http.StatusOK, data, headers); err != nil {
+		app.handleError(w, r, err)
+	}
+}
 
-	err := app.writeJSON(w, status, env, nil)
-	if err != nil {
+// created writes a 201 Created JSON envelope and routes any serialization error through handleError.
+func (app *application) created(w http.ResponseWriter, r *http.Request, data envelope, headers http.Header) {
+	if err := app.writeJSON(w, http.StatusCreated, data, headers); err != nil {
+		app.handleError(w, r, err)
+	}
+}
+
+// handleError maps domain, validation, and request-parsing errors to standardized JSON envelopes.
+func (app *application) handleError(w http.ResponseWriter, r *http.Request, err error) {
+	var valErr *validator.ValidationError
+	switch {
+	case errors.As(err, &valErr):
+		app.writeEnvelopeError(w, r, http.StatusUnprocessableEntity, envelope{
+			"error":  "validation failed",
+			"fields": valErr.Fields,
+		})
+	case errors.Is(err, errBadRequest):
+		app.errorResponse(w, r, http.StatusBadRequest, err.Error())
+	case errors.Is(err, menu.ErrNotFound), errors.Is(err, order.ErrNotFound):
+		app.errorResponse(w, r, http.StatusNotFound, err.Error())
+	case errors.Is(err, order.ErrUnavailable), errors.Is(err, order.ErrIllegalTransition):
+		app.errorResponse(w, r, http.StatusConflict, err.Error())
+	default:
+		app.serverErrorResponse(w, r, err)
+	}
+}
+
+func (app *application) writeEnvelopeError(w http.ResponseWriter, r *http.Request, status int, env envelope) {
+	if err := app.writeJSON(w, status, env, nil); err != nil {
 		app.logger.Error("failed to write error response", "error", err, "path", r.URL.Path)
 		w.WriteHeader(http.StatusInternalServerError)
 	}
+}
+
+// errorResponse writes a standardized JSON error envelope across all failure cases.
+func (app *application) errorResponse(w http.ResponseWriter, r *http.Request, status int, message any) {
+	app.writeEnvelopeError(w, r, status, envelope{"error": message})
 }
 
 // serverErrorResponse logs an unexpected error and returns a 500 JSON envelope.
@@ -65,7 +107,7 @@ func (app *application) readID(r *http.Request) (int, error) {
 	idStr := r.PathValue("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil || id < 1 {
-		return 0, errors.New("invalid id parameter: must be a positive integer")
+		return 0, fmt.Errorf("%w: invalid id parameter: must be a positive integer", errBadRequest)
 	}
 	return id, nil
 }
@@ -87,7 +129,7 @@ func (app *application) readBool(qs url.Values, key string) (*bool, error) {
 	}
 	v, err := strconv.ParseBool(s)
 	if err != nil {
-		return nil, fmt.Errorf("invalid boolean value for %q: %q", key, s)
+		return nil, fmt.Errorf("%w: invalid boolean value for %q: %q", errBadRequest, key, s)
 	}
 	return &v, nil
 }
@@ -100,7 +142,7 @@ func (app *application) readSort(qs url.Values, key, defaultValue string, allowL
 			return s, nil
 		}
 	}
-	return "", fmt.Errorf("invalid sort value %q: allowed values are %s", s, strings.Join(allowList, ", "))
+	return "", fmt.Errorf("%w: invalid sort value %q: allowed values are %s", errBadRequest, s, strings.Join(allowList, ", "))
 }
 
 // readInt parses a bounded integer query parameter, returning defaultValue when absent.
@@ -111,10 +153,10 @@ func (app *application) readInt(qs url.Values, key string, defaultValue, minValu
 	}
 	v, err := strconv.Atoi(s)
 	if err != nil {
-		return 0, fmt.Errorf("invalid integer value for %q: %q", key, s)
+		return 0, fmt.Errorf("%w: invalid integer value for %q: %q", errBadRequest, key, s)
 	}
 	if v < minValue || v > maxValue {
-		return 0, fmt.Errorf("%q must be between %d and %d", key, minValue, maxValue)
+		return 0, fmt.Errorf("%w: %q must be between %d and %d", errBadRequest, key, minValue, maxValue)
 	}
 	return v, nil
 }
@@ -127,7 +169,7 @@ func (app *application) validateQueryParams(qs url.Values, allowed ...string) er
 	}
 	for k := range qs {
 		if _, ok := allowSet[k]; !ok {
-			return fmt.Errorf("unknown query parameter %q", k)
+			return fmt.Errorf("%w: unknown query parameter %q", errBadRequest, k)
 		}
 	}
 	return nil
@@ -149,21 +191,21 @@ func (app *application) readJSON(w http.ResponseWriter, r *http.Request, dst any
 
 		switch {
 		case errors.As(err, &syntaxError):
-			return fmt.Errorf("body contains badly-formed JSON (at character %d)", syntaxError.Offset)
+			return fmt.Errorf("%w: body contains badly-formed JSON (at character %d)", errBadRequest, syntaxError.Offset)
 		case errors.Is(err, io.ErrUnexpectedEOF):
-			return errors.New("body contains badly-formed JSON")
+			return fmt.Errorf("%w: body contains badly-formed JSON", errBadRequest)
 		case errors.As(err, &unmarshalTypeError):
 			if unmarshalTypeError.Field != "" {
-				return fmt.Errorf("body contains incorrect JSON type for field %q", unmarshalTypeError.Field)
+				return fmt.Errorf("%w: body contains incorrect JSON type for field %q", errBadRequest, unmarshalTypeError.Field)
 			}
-			return fmt.Errorf("body contains incorrect JSON type (at character %d)", unmarshalTypeError.Offset)
+			return fmt.Errorf("%w: body contains incorrect JSON type (at character %d)", errBadRequest, unmarshalTypeError.Offset)
 		case errors.Is(err, io.EOF):
-			return errors.New("body must not be empty")
+			return fmt.Errorf("%w: body must not be empty", errBadRequest)
 		case strings.HasPrefix(err.Error(), "json: unknown field "):
 			fieldName := strings.TrimPrefix(err.Error(), "json: unknown field ")
-			return fmt.Errorf("body contains unknown key %s", fieldName)
+			return fmt.Errorf("%w: body contains unknown key %s", errBadRequest, fieldName)
 		case errors.As(err, &maxBytesError):
-			return fmt.Errorf("body must not be larger than %d bytes", maxBytesError.Limit)
+			return fmt.Errorf("%w: body must not be larger than %d bytes", errBadRequest, maxBytesError.Limit)
 		default:
 			return err
 		}
@@ -171,7 +213,7 @@ func (app *application) readJSON(w http.ResponseWriter, r *http.Request, dst any
 
 	err = dec.Decode(&struct{}{})
 	if !errors.Is(err, io.EOF) {
-		return errors.New("body must only contain a single JSON value")
+		return fmt.Errorf("%w: body must only contain a single JSON value", errBadRequest)
 	}
 
 	return nil
