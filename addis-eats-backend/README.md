@@ -9,8 +9,10 @@ addis-eats-backend/
 ├── cmd/
 │   └── api/
 │       ├── main.go       # Entrypoint
-│       ├── app.go        # application struct, http.Server timeouts & API_ADDR
-│       ├── routes.go     # /v1 resource-grouped routes, recoverPanic & catchAllErrors
+│       ├── app.go        # application struct, http.Server timeouts, API_ADDR & CORS_ALLOWED_ORIGINS
+│       ├── middleware.go # chain helper & 5 wrappers (recoverPanic, requestID, logRequest, secureHeaders, enableCORS)
+│       ├── middleware_test.go # Tests for panic recovery, request logging/ID, security headers & CORS
+│       ├── routes.go     # /v1 resource-grouped routes, documented middleware chain & catchAllErrors
 │       ├── health.go     # healthHandler
 │       ├── menu.go       # getMenuHandler, getDishHandler & whitelisted query parser
 │       ├── orders.go     # createOrderHandler, getOrderHandler, updateOrderStatusHandler
@@ -59,6 +61,16 @@ All responses—including `400`, `404`, `405`, `409`, `422`, and `500` errors on
 | `out_for_delivery` | `delivered` | `409 Conflict` |
 | `delivered` | *(none — terminal)* | `409 Conflict` |
 | `cancelled` | *(none — terminal)* | `409 Conflict` |
+
+## Middleware Stack (`routes.go`)
+
+Applied outermost → innermost via `chain(...)`:
+
+1. `recoverPanic` — recovers from panics in any downstream middleware/handler, sets `Connection: close`, and returns a `500` JSON envelope.
+2. `requestID` — validates inbound `X-Request-ID` or generates `req_<hex>` via `crypto/rand`, stores it in context, and sets `X-Request-ID` on the response.
+3. `logRequest` — logs one structured line per request (`request_id`, `method`, `path`, `status`, `duration_ms`) with no query strings, headers, or bodies.
+4. `secureHeaders` — sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy: default-src 'none'`.
+5. `enableCORS` — enforces the `CORS_ALLOWED_ORIGINS` whitelist (comma-separated, defaults to `http://localhost:3000,http://127.0.0.1:3000`; never `*`) and handles `OPTIONS` preflight with `204 No Content`.
 
 ## Known Gaps
 
