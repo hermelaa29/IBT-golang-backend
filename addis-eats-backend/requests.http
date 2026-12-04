@@ -3,19 +3,25 @@
 ### 1. Health check (200 OK)
 GET {{baseUrl}}/health
 
-### 2. List all menu dishes (200 OK)
+### 2. List all menu dishes with meta block (200 OK)
 GET {{baseUrl}}/menu
 
-### 3. Get single dish by ID (200 OK)
+### 3. Filter and sort menu dishes (200 OK)
+GET {{baseUrl}}/menu?category=vegetarian&fasting=true&sort=-price_santim
+
+### 4. Invalid sort parameter (400 Bad Request)
+GET {{baseUrl}}/menu?sort=invalid
+
+### 5. Get single dish by ID (200 OK)
 GET {{baseUrl}}/menu/1
 
-### 4. Get non-existent dish (404 Not Found)
+### 6. Get non-existent dish (404 Not Found)
 GET {{baseUrl}}/menu/999
 
-### 5. Get dish with malformed ID (400 Bad Request)
+### 7. Get dish with malformed ID (400 Bad Request)
 GET {{baseUrl}}/menu/abc
 
-### 6. Create a valid order (201 Created + Location header)
+### 8. Create a valid order (201 Created + Location header)
 POST {{baseUrl}}/orders
 Content-Type: application/json
 
@@ -27,22 +33,11 @@ Content-Type: application/json
   ]
 }
 
-### 7. Create order with invalid payload (400 Bad Request)
-POST {{baseUrl}}/orders
-Content-Type: application/json
+### 9. Get order by ID (200 OK - replace ord_... with Location ID from #8)
+GET {{baseUrl}}/orders/ord_replace_me
 
-{
-  "customer": "Abebe Bikila",
-  "items": []
-}
+### 10. Get unknown order (404 Not Found)
+GET {{baseUrl}}/orders/ord_missing
 
-### 8. Create order referencing unknown dish (404 Not Found)
-POST {{baseUrl}}/orders
-Content-Type: application/json
-
-{
-  "customer": "Abebe Bikila",
-  "items": [
-    { "dish_id": 999, "quantity": 1 }
-  ]
-}
+### 11. Unrouted path catch-all (404 Not Found JSON envelope)
+GET {{baseUrl}}/does-not-exist

@@ -10,3 +10,11 @@ type Dish struct {
 	Fasting     bool   `json:"fasting"`
 	Available   bool   `json:"available"`
 }
+
+// Filter defines optional query criteria for listing menu dishes.
+type Filter struct {
+	Category  string
+	Fasting   *bool
+	Available *bool
+	Sort      string
+}

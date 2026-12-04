@@ -2,19 +2,26 @@ package main
 
 import (
 	"net/http"
-	"strings"
 )
 
-// routes configures and returns the application router with all registered routes.
+// routes configures and returns the application router grouped by resource with a catch-all
+// JSON error envelope for unrouted paths and disallowed methods.
 func (app *application) routes() http.Handler {
 	mux := http.NewServeMux()
 
+	// Health
 	mux.HandleFunc("GET /health", app.healthHandler)
+
+	// Menu
 	mux.HandleFunc("GET /menu", app.getMenuHandler)
 	mux.HandleFunc("GET /menu/{id}", app.getDishHandler)
-	mux.HandleFunc("POST /orders", app.createOrderHandler)
 
-	return app.recoverPanic(app.envelopeMuxErrors(mux))
+	// Orders
+	mux.HandleFunc("POST /orders", app.createOrderHandler)
+	mux.HandleFunc("GET /orders/{id}", app.getOrderHandler)
+
+	// Catch-all for unrouted paths and method-not-allowed responses
+	return app.recoverPanic(app.catchAllErrors(mux))
 }
 
 // recoverPanic recovers from panics and returns a 500 JSON envelope.
@@ -32,15 +39,18 @@ func (app *application) recoverPanic(next http.Handler) http.Handler {
 	})
 }
 
-// envelopeMuxErrors converts ServeMux's plain-text 404/405 responses into JSON envelopes.
-func (app *application) envelopeMuxErrors(next http.Handler) http.Handler {
+// catchAllErrors intercepts ServeMux's plain-text 404/405 responses and writes JSON envelopes.
+func (app *application) catchAllErrors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rw := &muxErrorInterceptor{ResponseWriter: w}
 		next.ServeHTTP(rw, r)
 
 		if rw.intercepted {
-			msg := http.StatusText(rw.status)
-			app.errorResponse(w, r, rw.status, strings.ToLower(msg))
+			if rw.status == http.StatusMethodNotAllowed {
+				app.methodNotAllowedResponse(w, r)
+				return
+			}
+			app.notFoundResponse(w, r)
 		}
 	})
 }

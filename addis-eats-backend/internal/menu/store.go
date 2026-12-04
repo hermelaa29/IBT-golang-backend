@@ -3,15 +3,17 @@ package menu
 import (
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 )
 
 // ErrNotFound is returned when a requested dish does not exist in the store.
 var ErrNotFound = errors.New("dish not found")
 
-// DishReader defines the contract for reading menu items.
+// DishReader defines the contract for reading and filtering menu items.
 type DishReader interface {
 	All() ([]Dish, error)
+	List(filter Filter) ([]Dish, error)
 	ByID(id int) (Dish, error)
 }
 
@@ -105,18 +107,29 @@ func NewMemoryStore() DishReader {
 
 // All retrieves all dishes sorted stably by their ID.
 func (s *memoryStore) All() ([]Dish, error) {
+	return s.List(Filter{Sort: "id"})
+}
+
+// List retrieves dishes matching the given filter and sort criteria.
+func (s *memoryStore) List(filter Filter) ([]Dish, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	result := make([]Dish, 0, len(s.dishes))
 	for _, dish := range s.dishes {
+		if filter.Category != "" && !strings.EqualFold(dish.Category, filter.Category) {
+			continue
+		}
+		if filter.Fasting != nil && dish.Fasting != *filter.Fasting {
+			continue
+		}
+		if filter.Available != nil && dish.Available != *filter.Available {
+			continue
+		}
 		result = append(result, dish)
 	}
 
-	sort.Slice(result, func(i, j int) bool {
-		return result[i].ID < result[j].ID
-	})
-
+	sortDishes(result, filter.Sort)
 	return result, nil
 }
 
@@ -131,4 +144,30 @@ func (s *memoryStore) ByID(id int) (Dish, error) {
 	}
 
 	return dish, nil
+}
+
+func sortDishes(dishes []Dish, sortKey string) {
+	sort.Slice(dishes, func(i, j int) bool {
+		switch sortKey {
+		case "-id":
+			return dishes[i].ID > dishes[j].ID
+		case "price_santim":
+			if dishes[i].PriceSantim != dishes[j].PriceSantim {
+				return dishes[i].PriceSantim < dishes[j].PriceSantim
+			}
+		case "-price_santim":
+			if dishes[i].PriceSantim != dishes[j].PriceSantim {
+				return dishes[i].PriceSantim > dishes[j].PriceSantim
+			}
+		case "name":
+			if dishes[i].Name != dishes[j].Name {
+				return dishes[i].Name < dishes[j].Name
+			}
+		case "-name":
+			if dishes[i].Name != dishes[j].Name {
+				return dishes[i].Name > dishes[j].Name
+			}
+		}
+		return dishes[i].ID < dishes[j].ID
+	})
 }
