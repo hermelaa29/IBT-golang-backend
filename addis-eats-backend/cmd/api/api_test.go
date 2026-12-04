@@ -20,9 +20,10 @@ func newTestApp() *application {
 	dishes := menu.NewMemoryStore()
 	orders := order.NewMemoryStore(dishes)
 	return &application{
-		logger: logger,
-		dishes: dishes,
-		orders: orders,
+		logger:      logger,
+		dishes:      dishes,
+		orders:      orders,
+		corsOrigins: []string{"http://localhost:3000", "https://addiseats.et"},
 	}
 }
 

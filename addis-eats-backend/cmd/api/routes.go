@@ -4,8 +4,12 @@ import (
 	"net/http"
 )
 
-// routes configures and returns the application router grouped by resource with a catch-all
-// JSON error envelope for unrouted paths and disallowed methods.
+// Middleware order (outermost -> innermost):
+// 1. recoverPanic  - catches panics from all inner middleware/handlers and returns a 500 JSON envelope.
+// 2. requestID     - assigns/propagates X-Request-ID on context and response headers.
+// 3. logRequest    - logs each request once with request_id, method, path, real status, and duration.
+// 4. secureHeaders - sets defensive HTTP security headers on every response.
+// 5. enableCORS    - enforces the configured origin whitelist (never a wildcard) and handles preflight.
 func (app *application) routes() http.Handler {
 	mux := http.NewServeMux()
 
@@ -21,23 +25,14 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("GET /v1/orders/{id}", app.getOrderHandler)
 	mux.HandleFunc("PATCH /v1/orders/{id}", app.updateOrderStatusHandler)
 
-	// Catch-all for unrouted paths and method-not-allowed responses
-	return app.recoverPanic(app.catchAllErrors(mux))
-}
-
-// recoverPanic recovers from panics and returns a 500 JSON envelope.
-func (app *application) recoverPanic(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
-			if err := recover(); err != nil {
-				w.Header().Set("Connection", "close")
-				app.logger.Error("server panic recovered", "error", err, "path", r.URL.Path)
-				app.errorResponse(w, r, http.StatusInternalServerError, "the server encountered an unexpected error")
-			}
-		}()
-
-		next.ServeHTTP(w, r)
-	})
+	return chain(
+		app.catchAllErrors(mux),
+		app.recoverPanic,
+		app.requestID,
+		app.logRequest,
+		app.secureHeaders,
+		app.enableCORS,
+	)
 }
 
 // catchAllErrors intercepts ServeMux's plain-text 404/405 responses and writes JSON envelopes.
@@ -68,7 +63,6 @@ func (m *muxErrorInterceptor) WriteHeader(code int) {
 		m.status = code
 		m.intercepted = true
 		m.Header().Del("Content-Type")
-		m.Header().Del("X-Content-Type-Options")
 		return
 	}
 	m.ResponseWriter.WriteHeader(code)

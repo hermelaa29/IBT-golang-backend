@@ -4,17 +4,19 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"addis-eats-api/internal/menu"
 	"addis-eats-api/internal/order"
 )
 
-// application holds application-level dependencies: logger, menu reader, and order store.
+// application holds application-level dependencies: logger, stores, and CORS whitelist.
 type application struct {
-	logger *slog.Logger
-	dishes menu.DishReader
-	orders order.Store
+	logger      *slog.Logger
+	dishes      menu.DishReader
+	orders      order.Store
+	corsOrigins []string
 }
 
 // serve starts the HTTP server with configured timeouts and API_ADDR environment handling.
@@ -43,10 +45,25 @@ func run() error {
 	orders := order.NewMemoryStore(dishes)
 
 	app := &application{
-		logger: logger,
-		dishes: dishes,
-		orders: orders,
+		logger:      logger,
+		dishes:      dishes,
+		orders:      orders,
+		corsOrigins: parseCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS")),
 	}
 
 	return app.serve()
+}
+
+func parseCORSOrigins(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{"http://localhost:3000", "http://127.0.0.1:3000"}
+	}
+	parts := strings.Split(raw, ",")
+	origins := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			origins = append(origins, trimmed)
+		}
+	}
+	return origins
 }
