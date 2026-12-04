@@ -7,12 +7,14 @@ import (
 	"time"
 
 	"addis-eats-api/internal/menu"
+	"addis-eats-api/internal/order"
 )
 
-// application holds application-level dependencies: logger and menu store.
+// application holds application-level dependencies: logger, menu reader, and order store.
 type application struct {
 	logger *slog.Logger
-	store  menu.DishReader
+	dishes menu.DishReader
+	orders order.Store
 }
 
 // serve starts the HTTP server with configured timeouts and API_ADDR environment handling.
@@ -30,18 +32,20 @@ func (app *application) serve() error {
 		WriteTimeout: 10 * time.Second,
 	}
 
-	app.logger.Info("starting Addis Eats menu service", "addr", srv.Addr)
+	app.logger.Info("starting Addis Eats API", "addr", srv.Addr)
 	return srv.ListenAndServe()
 }
 
 // run initializes dependencies and starts the server.
 func run() error {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-	store := menu.NewMemoryStore()
+	dishes := menu.NewMemoryStore()
+	orders := order.NewMemoryStore(dishes)
 
 	app := &application{
 		logger: logger,
-		store:  store,
+		dishes: dishes,
+		orders: orders,
 	}
 
 	return app.serve()
