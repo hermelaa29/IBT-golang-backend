@@ -103,7 +103,7 @@ func NewMemoryStore() DishReader {
 	}
 }
 
-// All retrieves all eight dishes sorted stably by their ID.
+// All retrieves all dishes sorted stably by their ID.
 func (s *memoryStore) All() ([]Dish, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
