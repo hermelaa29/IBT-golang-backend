@@ -1,0 +1,471 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Addis Eats API",
+    "version": "1.0.0",
+    "description": "Versioned (/v1) REST API for Addis Eats dishes and orders. All responses use JSON envelopes, monetary values are integers in santim, and timestamps use RFC 3339 (UTC)."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "Local development server"
+    }
+  ],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "summary": "Service health check",
+        "tags": ["Health"],
+        "responses": {
+          "200": {
+            "description": "Service is available (Cache-Control: no-store)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthEnvelope"
+                }
+              }
+            }
+          },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "summary": "Authenticate with phone and password",
+        "tags": ["Auth"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginInput" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Access token and rotating refresh token (Cache-Control: no-store)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/auth/refresh": {
+      "post": {
+        "summary": "Rotate a single-use refresh token",
+        "tags": ["Auth"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RefreshInput" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New access token and rotated refresh token (Cache-Control: no-store)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/dishes": {
+      "get": {
+        "summary": "List dishes",
+        "description": "Returns a paginated, filtered, and sorted collection of dishes (Cache-Control: public, max-age=60). Unwhitelisted query parameters return 400.",
+        "tags": ["Dishes"],
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "schema": { "type": "string", "default": "" },
+            "description": "Case-insensitive category filter"
+          },
+          {
+            "name": "fasting",
+            "in": "query",
+            "schema": { "type": "boolean" },
+            "description": "Filter by fasting suitability"
+          },
+          {
+            "name": "available",
+            "in": "query",
+            "schema": { "type": "boolean" },
+            "description": "Filter by availability"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "id",
+              "enum": ["id", "-id", "price_santim", "-price_santim", "name", "-name"]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": { "type": "integer", "default": 1, "minimum": 1, "maximum": 1000 }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "schema": { "type": "integer", "default": 20, "minimum": 1, "maximum": 100 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of dishes",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DishListEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/dishes/{id}": {
+      "get": {
+        "summary": "Get a dish by ID",
+        "tags": ["Dishes"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Single dish (Cache-Control: public, max-age=60)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DishEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/orders": {
+      "post": {
+        "summary": "Create an order",
+        "description": "Requires Bearer JWT. Normalizes phone and area, validates fields, computes totals server-side in santim, and returns 201 with Location header.",
+        "tags": ["Orders"],
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateOrderInput" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Order created",
+            "headers": {
+              "Location": {
+                "schema": { "type": "string" },
+                "description": "Path to the created order (/v1/orders/{id})"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OrderEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/orders/{id}": {
+      "get": {
+        "summary": "Get an order by ID",
+        "tags": ["Orders"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order details (Cache-Control: private, no-cache)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OrderEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "patch": {
+        "summary": "Transition order status",
+        "tags": ["Orders"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateOrderStatusInput" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Order status updated",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/OrderEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "LoginInput": {
+        "type": "object",
+        "required": ["phone", "password"],
+        "properties": {
+          "phone": { "type": "string", "example": "0911223344" },
+          "password": { "type": "string", "format": "password" }
+        }
+      },
+      "RefreshInput": {
+        "type": "object",
+        "required": ["refresh_token"],
+        "properties": {
+          "refresh_token": { "type": "string" }
+        }
+      },
+      "AuthEnvelope": {
+        "type": "object",
+        "properties": {
+          "auth": {
+            "type": "object",
+            "properties": {
+              "access_token": { "type": "string" },
+              "refresh_token": { "type": "string" },
+              "token_type": { "type": "string", "example": "Bearer" },
+              "expires_in": { "type": "integer", "example": 900 }
+            }
+          }
+        }
+      },
+      "HealthEnvelope": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "example": "available" },
+          "environment": { "type": "string", "example": "development" },
+          "version": { "type": "string", "example": "1.0.0" }
+        }
+      },
+      "Dish": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "price_santim": { "type": "integer" },
+          "category": { "type": "string" },
+          "fasting": { "type": "boolean" },
+          "available": { "type": "boolean" }
+        }
+      },
+      "Metadata": {
+        "type": "object",
+        "properties": {
+          "total": { "type": "integer" },
+          "count": { "type": "integer" },
+          "page": { "type": "integer" },
+          "page_size": { "type": "integer" },
+          "total_pages": { "type": "integer" },
+          "sort": { "type": "string" }
+        }
+      },
+      "DishListEnvelope": {
+        "type": "object",
+        "properties": {
+          "dishes": { "type": "array", "items": { "$ref": "#/components/schemas/Dish" } },
+          "meta": { "$ref": "#/components/schemas/Metadata" }
+        }
+      },
+      "DishEnvelope": {
+        "type": "object",
+        "properties": {
+          "dish": { "$ref": "#/components/schemas/Dish" }
+        }
+      },
+      "ItemInput": {
+        "type": "object",
+        "required": ["dish_id", "quantity"],
+        "properties": {
+          "dish_id": { "type": "integer", "minimum": 1 },
+          "quantity": { "type": "integer", "minimum": 1, "maximum": 50 }
+        }
+      },
+      "CreateOrderInput": {
+        "type": "object",
+        "required": ["customer", "phone", "area", "items"],
+        "properties": {
+          "customer": { "type": "string", "maxLength": 100 },
+          "phone": { "type": "string", "example": "0911223344" },
+          "area": { "type": "string", "maxLength": 80, "example": "Bole Medhanialem" },
+          "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/ItemInput" } }
+        }
+      },
+      "UpdateOrderStatusInput": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["pending", "confirmed", "preparing", "out_for_delivery", "delivered", "cancelled"]
+          }
+        }
+      },
+      "OrderItem": {
+        "type": "object",
+        "properties": {
+          "dish_id": { "type": "integer" },
+          "dish_name": { "type": "string" },
+          "quantity": { "type": "integer" },
+          "price_santim": { "type": "integer" },
+          "line_santim": { "type": "integer" }
+        }
+      },
+      "Order": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "customer": { "type": "string" },
+          "phone": { "type": "string" },
+          "area": { "type": "string" },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/OrderItem" } },
+          "total_santim": { "type": "integer" },
+          "status": { "type": "string" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "OrderEnvelope": {
+        "type": "object",
+        "properties": {
+          "order": { "$ref": "#/components/schemas/Order" }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" }
+        }
+      },
+      "ValidationErrorEnvelope": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string", "example": "validation failed" },
+          "fields": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed JSON, unknown fields, or invalid query/path parameter",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "Unauthorized": {
+        "description": "Missing, invalid, expired, or reused authentication token or invalid credentials",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "NotFound": {
+        "description": "Resource not found",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "MethodNotAllowed": {
+        "description": "HTTP method not allowed",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "Conflict": {
+        "description": "Illegal state transition or unavailable dish",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "ValidationFailed": {
+        "description": "Field-level validation errors",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorEnvelope" } } }
+      },
+      "InternalError": {
+        "description": "Unexpected server error",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      }
+    }
+  }
+}
