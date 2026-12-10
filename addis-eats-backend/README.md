@@ -12,9 +12,11 @@ addis-eats-backend/
 │       ├── app.go        # application struct, JWT_SECRET check, JSON slog logger, timeouts & CORS
 │       ├── auth.go       # loginHandler (POST /v1/auth/login) and refreshHandler (POST /v1/auth/refresh)
 │       ├── auth_test.go  # Auth, JWT_SECRET, rotation, timing-parity, and log-redaction tests
+│       ├── authz_test.go # 12 authorization & BOLA tests (401/403/404, token-scoped lists, role logging)
 │       ├── docs.go       # Swagger UI (/swagger) and OpenAPI spec (/swagger/openapi.json) handlers
-│       ├── middleware.go # chain helper, loggerFor, requireAuth & 5 wrappers
+│       ├── middleware.go # chain helper, loggerFor, requireAuth, requireRole & 5 wrappers
 │       ├── middleware_test.go # Tests for panic recovery, JSON logging/level policy, security headers, CORS & Swagger
+│       ├── policy.go     # Object-level ownership policies (canViewDish, canViewOrder, canUpdateOrder)
 │       ├── routes.go     # /v1 resource-grouped routes, requireAuth on writes, /swagger docs & catchAllErrors
 │       ├── health.go     # healthHandler
 │       ├── menu.go       # getMenuHandler, getDishHandler & whitelisted query parser
@@ -95,6 +97,25 @@ Applied outermost → innermost via `chain(...)`:
 
 - `GET /swagger` — Interactive Swagger UI listing all 6 endpoints.
 - `GET /swagger/openapi.json` — Embedded OpenAPI 3.0.3 specification ([docs/openapi.json](docs/openapi.json)).
+
+## Authorization Matrix (`routes.go` ↔ `policy.go`)
+
+| Method | Path | Auth (`401`) | Role (`403`) | Object Policy (`404`) |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/v1/health` | Public | — | — |
+| `POST` | `/v1/auth/login` | Public | — | — |
+| `POST` | `/v1/auth/refresh` | Public | — | — |
+| `GET` | `/v1/dishes` | Public | — | — |
+| `GET` | `/v1/dishes/{id}` | Public | — | `canViewDish` |
+| `POST` | `/v1/orders` | `requireAuth` | `requireRole("customer", "admin")` | Owner set from JWT `sub` |
+| `GET` | `/v1/orders` | `requireAuth` | `requireRole("customer", "admin")` | Scoped from JWT `sub` (all for `admin`); query params rejected (`400`) |
+| `GET` | `/v1/orders/{id}` | `requireAuth` | `requireRole("customer", "admin")` | `canViewOrder` (owner or `admin`; `404` on refusal) |
+| `PATCH` | `/v1/orders/{id}` | `requireAuth` | `requireRole("admin")` | `canUpdateOrder` (`admin` only; `404` on refusal) |
+
+## BOLA Before & After
+
+- **Before (Day 61)**: `GET /v1/orders/ord_b8f4335c6730045a` without auth returned `200 OK` with another customer's order.
+- **After (Day 62)**: Unauthenticated returns `401`, wrong role returns `403`, and another customer requesting `GET /v1/orders/{id}` receives `404 Not Found`.
 
 ## Known Gaps
 
