@@ -23,6 +23,9 @@ var errBadRequest = errors.New("bad request")
 // errUnauthorized marks missing or invalid bearer authentication as 401 Unauthorized.
 var errUnauthorized = errors.New("unauthorized")
 
+// errForbidden marks authenticated callers lacking the required role as 403 Forbidden.
+var errForbidden = errors.New("you do not have permission to perform this action")
+
 // envelope defines a top-level JSON container for API responses.
 type envelope map[string]any
 
@@ -73,6 +76,8 @@ func (app *application) handleError(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, errUnauthorized):
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		app.errorResponse(w, r, http.StatusUnauthorized, "missing or invalid authentication token")
+	case errors.Is(err, errForbidden):
+		app.errorResponse(w, r, http.StatusForbidden, errForbidden.Error())
 	case errors.Is(err, user.ErrInvalidCredentials):
 		app.errorResponse(w, r, http.StatusUnauthorized, user.ErrInvalidCredentials.Error())
 	case errors.Is(err, auth.ErrInvalidToken), errors.Is(err, auth.ErrTokenReused):
