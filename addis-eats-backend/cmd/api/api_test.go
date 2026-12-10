@@ -42,6 +42,15 @@ func testAuthToken(t *testing.T, app *application) string {
 	return tok
 }
 
+func testAdminToken(t *testing.T, app *application) string {
+	t.Helper()
+	tok, err := app.tokens.IssueAccessToken("usr_2", "admin")
+	if err != nil {
+		t.Fatalf("IssueAccessToken failed: %v", err)
+	}
+	return tok
+}
+
 func TestHealthEndpoint(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
@@ -179,33 +188,35 @@ func TestOrderEndpointsAndValidation(t *testing.T) {
 
 		// GET /v1/orders/{id}
 		getReq := httptest.NewRequest(http.MethodGet, loc, nil)
+		getReq.Header.Set("Authorization", "Bearer "+tok)
 		getRec := httptest.NewRecorder()
 		handler.ServeHTTP(getRec, getReq)
 		if getRec.Code != http.StatusOK {
 			t.Fatalf("GET %s status = %d, want %d", loc, getRec.Code, http.StatusOK)
 		}
 
-		// Illegal transition -> 409 Conflict
+		// Illegal transition -> 409 Conflict (as admin)
+		adminTok := testAdminToken(t, app)
 		badPatch := httptest.NewRequest(http.MethodPatch, loc, strings.NewReader(`{"status":"delivered"}`))
-		badPatch.Header.Set("Authorization", "Bearer "+tok)
+		badPatch.Header.Set("Authorization", "Bearer "+adminTok)
 		badRec := httptest.NewRecorder()
 		handler.ServeHTTP(badRec, badPatch)
 		if badRec.Code != http.StatusConflict {
 			t.Fatalf("illegal transition status = %d, want %d; body=%s", badRec.Code, http.StatusConflict, badRec.Body.String())
 		}
 
-		// Valid transition -> 200 OK
+		// Valid transition -> 200 OK (as admin)
 		okPatch := httptest.NewRequest(http.MethodPatch, loc, strings.NewReader(`{"status":"confirmed"}`))
-		okPatch.Header.Set("Authorization", "Bearer "+tok)
+		okPatch.Header.Set("Authorization", "Bearer "+adminTok)
 		okRec := httptest.NewRecorder()
 		handler.ServeHTTP(okRec, okPatch)
 		if okRec.Code != http.StatusOK {
 			t.Fatalf("valid transition status = %d, want %d; body=%s", okRec.Code, http.StatusOK, okRec.Body.String())
 		}
 
-		// Invalid status value on PATCH -> 422 with fields.status
+		// Invalid status value on PATCH -> 422 with fields.status (as admin)
 		valPatch := httptest.NewRequest(http.MethodPatch, loc, strings.NewReader(`{"status":"bogus"}`))
-		valPatch.Header.Set("Authorization", "Bearer "+tok)
+		valPatch.Header.Set("Authorization", "Bearer "+adminTok)
 		valRec := httptest.NewRecorder()
 		handler.ServeHTTP(valRec, valPatch)
 		if valRec.Code != http.StatusUnprocessableEntity {
