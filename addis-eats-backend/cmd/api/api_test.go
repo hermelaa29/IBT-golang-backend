@@ -11,20 +11,35 @@ import (
 	"testing"
 	"time"
 
+	"addis-eats-api/internal/auth"
 	"addis-eats-api/internal/menu"
 	"addis-eats-api/internal/order"
+	"addis-eats-api/internal/user"
 )
 
 func newTestApp() *application {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dishes := menu.NewMemoryStore()
 	orders := order.NewMemoryStore(dishes)
+	tokens, _ := auth.NewManager("test-jwt-secret-key-at-least-32-bytes")
 	return &application{
-		logger:      logger,
-		dishes:      dishes,
-		orders:      orders,
-		corsOrigins: []string{"http://localhost:3000", "https://addiseats.et"},
+		logger:        logger,
+		dishes:        dishes,
+		orders:        orders,
+		users:         user.NewMemoryStore(),
+		tokens:        tokens,
+		refreshTokens: auth.NewMemoryRefreshStore(),
+		corsOrigins:   []string{"http://localhost:3000", "https://addiseats.et"},
 	}
+}
+
+func testAuthToken(t *testing.T, app *application) string {
+	t.Helper()
+	tok, err := app.tokens.IssueAccessToken("usr_1", "customer")
+	if err != nil {
+		t.Fatalf("IssueAccessToken failed: %v", err)
+	}
+	return tok
 }
 
 func TestHealthEndpoint(t *testing.T) {
@@ -131,8 +146,10 @@ func TestOrderEndpointsAndValidation(t *testing.T) {
 	handler := app.routes()
 
 	t.Run("POST, GET, and PATCH /v1/orders/{id} with phone/area normalization and 409", func(t *testing.T) {
+		tok := testAuthToken(t, app)
 		payload := `{"customer":"Abebe Bikila","phone":"0911-22-33-44","area":"  bole   medhanialem  ","items":[{"dish_id":1,"quantity":2},{"dish_id":5,"quantity":1}]}`
 		req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+tok)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -170,6 +187,7 @@ func TestOrderEndpointsAndValidation(t *testing.T) {
 
 		// Illegal transition -> 409 Conflict
 		badPatch := httptest.NewRequest(http.MethodPatch, loc, strings.NewReader(`{"status":"delivered"}`))
+		badPatch.Header.Set("Authorization", "Bearer "+tok)
 		badRec := httptest.NewRecorder()
 		handler.ServeHTTP(badRec, badPatch)
 		if badRec.Code != http.StatusConflict {
@@ -178,6 +196,7 @@ func TestOrderEndpointsAndValidation(t *testing.T) {
 
 		// Valid transition -> 200 OK
 		okPatch := httptest.NewRequest(http.MethodPatch, loc, strings.NewReader(`{"status":"confirmed"}`))
+		okPatch.Header.Set("Authorization", "Bearer "+tok)
 		okRec := httptest.NewRecorder()
 		handler.ServeHTTP(okRec, okPatch)
 		if okRec.Code != http.StatusOK {
@@ -186,6 +205,7 @@ func TestOrderEndpointsAndValidation(t *testing.T) {
 
 		// Invalid status value on PATCH -> 422 with fields.status
 		valPatch := httptest.NewRequest(http.MethodPatch, loc, strings.NewReader(`{"status":"bogus"}`))
+		valPatch.Header.Set("Authorization", "Bearer "+tok)
 		valRec := httptest.NewRecorder()
 		handler.ServeHTTP(valRec, valPatch)
 		if valRec.Code != http.StatusUnprocessableEntity {
@@ -204,8 +224,10 @@ func TestOrderEndpointsAndValidation(t *testing.T) {
 	})
 
 	t.Run("POST /v1/orders returns 422 with field-level errors on bad values", func(t *testing.T) {
+		tok := testAuthToken(t, app)
 		payload := `{"customer":"  ","phone":"123","area":"","items":[{"dish_id":0,"quantity":0}]}`
 		req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+tok)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -228,8 +250,10 @@ func TestOrderEndpointsAndValidation(t *testing.T) {
 	})
 
 	t.Run("POST /v1/orders returns 400 on malformed JSON or unknown fields", func(t *testing.T) {
+		tok := testAuthToken(t, app)
 		for _, badBody := range []string{"", "{bad", `{"customer":"Abebe","unknown":1}`} {
 			req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(badBody))
+			req.Header.Set("Authorization", "Bearer "+tok)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusBadRequest {
@@ -239,8 +263,10 @@ func TestOrderEndpointsAndValidation(t *testing.T) {
 	})
 
 	t.Run("POST /v1/orders unknown dish returns 404", func(t *testing.T) {
+		tok := testAuthToken(t, app)
 		payload := `{"customer":"Abebe","phone":"0911223344","area":"Bole","items":[{"dish_id":999,"quantity":1}]}`
 		req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+tok)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusNotFound {
@@ -272,6 +298,7 @@ func TestConcurrentOrdersAndDishes(t *testing.T) {
 	app := newTestApp()
 	handler := app.routes()
 
+	tok := testAuthToken(t, app)
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		wg.Add(2)
@@ -288,6 +315,7 @@ func TestConcurrentOrdersAndDishes(t *testing.T) {
 			defer wg.Done()
 			payload := `{"customer":"Tester","phone":"0911223344","area":"Bole","items":[{"dish_id":2,"quantity":1}]}`
 			req := httptest.NewRequest(http.MethodPost, "/v1/orders", strings.NewReader(payload))
+			req.Header.Set("Authorization", "Bearer "+tok)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusCreated {
