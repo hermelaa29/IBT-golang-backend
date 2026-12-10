@@ -7,16 +7,21 @@ import (
 	"strings"
 	"time"
 
+	"addis-eats-api/internal/auth"
 	"addis-eats-api/internal/menu"
 	"addis-eats-api/internal/order"
+	"addis-eats-api/internal/user"
 )
 
-// application holds application-level dependencies: logger, stores, and CORS whitelist.
+// application holds application-level dependencies: logger, stores, auth manager, and CORS whitelist.
 type application struct {
-	logger      *slog.Logger
-	dishes      menu.DishReader
-	orders      order.Store
-	corsOrigins []string
+	logger        *slog.Logger
+	dishes        menu.DishReader
+	orders        order.Store
+	users         user.Store
+	tokens        *auth.Manager
+	refreshTokens auth.RefreshStore
+	corsOrigins   []string
 }
 
 // serve starts the HTTP server with configured timeouts and API_ADDR environment handling.
@@ -38,18 +43,28 @@ func (app *application) serve() error {
 	return srv.ListenAndServe()
 }
 
-// run initializes dependencies and starts the server.
+// run initializes dependencies (refusing to start without JWT_SECRET) and starts the server.
 func run() error {
+	tokens, err := auth.NewManager(os.Getenv("JWT_SECRET"))
+	if err != nil {
+		return err
+	}
+
 	level := parseLogLevel(os.Getenv("LOG_LEVEL"))
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	dishes := menu.NewMemoryStore()
 	orders := order.NewMemoryStore(dishes)
+	users := user.NewMemoryStore()
+	refreshTokens := auth.NewMemoryRefreshStore()
 
 	app := &application{
-		logger:      logger,
-		dishes:      dishes,
-		orders:      orders,
-		corsOrigins: parseCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS")),
+		logger:        logger,
+		dishes:        dishes,
+		orders:        orders,
+		users:         users,
+		tokens:        tokens,
+		refreshTokens: refreshTokens,
+		corsOrigins:   parseCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS")),
 	}
 
 	return app.serve()

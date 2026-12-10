@@ -32,6 +32,64 @@
         }
       }
     },
+    "/v1/auth/login": {
+      "post": {
+        "summary": "Authenticate with phone and password",
+        "tags": ["Auth"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginInput" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Access token and rotating refresh token (Cache-Control: no-store)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/v1/auth/refresh": {
+      "post": {
+        "summary": "Rotate a single-use refresh token",
+        "tags": ["Auth"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RefreshInput" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New access token and rotated refresh token (Cache-Control: no-store)",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
     "/v1/dishes": {
       "get": {
         "summary": "List dishes",
@@ -122,8 +180,9 @@
     "/v1/orders": {
       "post": {
         "summary": "Create an order",
-        "description": "Normalizes phone and area, validates fields, computes totals server-side in santim, and returns 201 with Location header.",
+        "description": "Requires Bearer JWT. Normalizes phone and area, validates fields, computes totals server-side in santim, and returns 201 with Location header.",
         "tags": ["Orders"],
+        "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
           "content": {
@@ -148,6 +207,7 @@
             }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "409": { "$ref": "#/components/responses/Conflict" },
@@ -186,6 +246,7 @@
       "patch": {
         "summary": "Transition order status",
         "tags": ["Orders"],
+        "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
             "name": "id",
@@ -212,6 +273,7 @@
             }
           },
           "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "409": { "$ref": "#/components/responses/Conflict" },
@@ -222,7 +284,43 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
     "schemas": {
+      "LoginInput": {
+        "type": "object",
+        "required": ["phone", "password"],
+        "properties": {
+          "phone": { "type": "string", "example": "0911223344" },
+          "password": { "type": "string", "format": "password" }
+        }
+      },
+      "RefreshInput": {
+        "type": "object",
+        "required": ["refresh_token"],
+        "properties": {
+          "refresh_token": { "type": "string" }
+        }
+      },
+      "AuthEnvelope": {
+        "type": "object",
+        "properties": {
+          "auth": {
+            "type": "object",
+            "properties": {
+              "access_token": { "type": "string" },
+              "refresh_token": { "type": "string" },
+              "token_type": { "type": "string", "example": "Bearer" },
+              "expires_in": { "type": "integer", "example": 900 }
+            }
+          }
+        }
+      },
       "HealthEnvelope": {
         "type": "object",
         "properties": {
@@ -342,6 +440,10 @@
     "responses": {
       "BadRequest": {
         "description": "Malformed JSON, unknown fields, or invalid query/path parameter",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "Unauthorized": {
+        "description": "Missing, invalid, expired, or reused authentication token or invalid credentials",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
       },
       "NotFound": {

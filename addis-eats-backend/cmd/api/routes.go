@@ -16,14 +16,18 @@ func (app *application) routes() http.Handler {
 	// Health
 	mux.HandleFunc("GET /v1/health", app.healthHandler)
 
-	// Dishes
+	// Auth (public)
+	mux.HandleFunc("POST /v1/auth/login", app.loginHandler)
+	mux.HandleFunc("POST /v1/auth/refresh", app.refreshHandler)
+
+	// Dishes (public)
 	mux.HandleFunc("GET /v1/dishes", app.getMenuHandler)
 	mux.HandleFunc("GET /v1/dishes/{id}", app.getDishHandler)
 
-	// Orders
-	mux.HandleFunc("POST /v1/orders", app.createOrderHandler)
+	// Orders (write routes protected by requireAuth)
+	mux.Handle("POST /v1/orders", app.requireAuth(http.HandlerFunc(app.createOrderHandler)))
 	mux.HandleFunc("GET /v1/orders/{id}", app.getOrderHandler)
-	mux.HandleFunc("PATCH /v1/orders/{id}", app.updateOrderStatusHandler)
+	mux.Handle("PATCH /v1/orders/{id}", app.requireAuth(http.HandlerFunc(app.updateOrderStatusHandler)))
 
 	// Docs
 	mux.HandleFunc("GET /swagger", app.swaggerUIHandler)

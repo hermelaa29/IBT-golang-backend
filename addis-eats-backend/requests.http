@@ -1,5 +1,22 @@
 @baseUrl = http://localhost:8080
 
+### 0a. Login with seeded user (200 OK -> returns access_token & refresh_token)
+POST {{baseUrl}}/v1/auth/login
+Content-Type: application/json
+
+{
+  "phone": "0911223344",
+  "password": "addiseats123"
+}
+
+### 0b. Rotate refresh token (200 OK -> returns new pair, old refresh_token is single-use)
+POST {{baseUrl}}/v1/auth/refresh
+Content-Type: application/json
+
+{
+  "refresh_token": "rt_replace_me"
+}
+
 ### 1. Health check (200 OK, Cache-Control: no-store)
 GET {{baseUrl}}/v1/health
 

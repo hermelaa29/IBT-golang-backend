@@ -9,23 +9,32 @@ addis-eats-backend/
 ├── cmd/
 │   └── api/
 │       ├── main.go       # Entrypoint
-│       ├── app.go        # application struct, JSON slog logger (LOG_LEVEL), http.Server timeouts, API_ADDR & CORS_ALLOWED_ORIGINS
+│       ├── app.go        # application struct, JWT_SECRET check, JSON slog logger, timeouts & CORS
+│       ├── auth.go       # loginHandler (POST /v1/auth/login) and refreshHandler (POST /v1/auth/refresh)
+│       ├── auth_test.go  # Auth, JWT_SECRET, rotation, timing-parity, and log-redaction tests
 │       ├── docs.go       # Swagger UI (/swagger) and OpenAPI spec (/swagger/openapi.json) handlers
-│       ├── middleware.go # chain helper, loggerFor context logger & 5 wrappers (recoverPanic, requestID, logRequest, secureHeaders, enableCORS)
+│       ├── middleware.go # chain helper, loggerFor, requireAuth & 5 wrappers
 │       ├── middleware_test.go # Tests for panic recovery, JSON logging/level policy, security headers, CORS & Swagger
-│       ├── routes.go     # /v1 resource-grouped routes, /swagger docs, documented middleware chain & catchAllErrors
+│       ├── routes.go     # /v1 resource-grouped routes, requireAuth on writes, /swagger docs & catchAllErrors
 │       ├── health.go     # healthHandler
 │       ├── menu.go       # getMenuHandler, getDishHandler & whitelisted query parser
 │       ├── orders.go     # createOrderHandler, getOrderHandler, updateOrderStatusHandler
 │       ├── helpers.go    # handleError, ok, created, writeJSON, readID, readString, readBool, readSort, readInt, validateQueryParams, readJSON
 │       └── api_test.go   # Unit, HTTP handler, validation (422), pagination & concurrency tests
 ├── internal/
+│   ├── auth/
+│   │   ├── auth.go       # HS256 JWT Manager (pinned alg/iss/aud/exp) & single-use RefreshStore
+│   │   └── auth_test.go  # Isolated JWT & refresh-rotation unit tests
 │   ├── menu/
 │   │   ├── models.go     # Dish, Filter & Metadata (pagination)
 │   │   └── store.go      # DishReader interface & sync.RWMutex memoryStore
 │   ├── order/
 │   │   ├── models.go     # CreateInput, Order, OrderItem, ItemInput (RFC 3339 timestamps)
 │   │   └── store.go      # order.Store interface, normalization, validation, crypto/rand IDs & status state machine
+│   └── user/
+│       ├── models.go     # User domain type (PasswordHash excluded from JSON)
+│       ├── store.go      # user.Store interface, bcrypt hashing & constant-work timing parity
+│       └── store_test.go # Isolated user auth & timing-parity tests
 │   └── validator/
 │       ├── validator.go      # Validator, ValidationError, NormalizePhone, NormalizeArea & predicates
 │       └── validator_test.go # Isolated unit tests for validator & normalization
@@ -91,9 +100,18 @@ Applied outermost → innermost via `chain(...)`:
 
 - **Order-ownership hole**: `GET /v1/orders/{id}` and `PATCH /v1/orders/{id}` have no authentication or caller-ownership check—anyone who possesses or guesses an order ID can read or transition that order. Ownership enforcement requires authentication middleware and user identity checks in a future milestone.
 
+## Authentication (`JWT_SECRET` required)
+
+- Server refuses to start if `JWT_SECRET` is missing or empty.
+- `POST /v1/auth/login` verifies credentials with `bcrypt` (constant-work dummy hash for unknown phones so status, body, and timing match wrong passwords) and returns an HS256 `access_token` (15m TTL, pinned `alg`/`iss`/`aud`/`exp`) + single-use `refresh_token` (stored as SHA-256 hash).
+- `POST /v1/auth/refresh` consumes the single-use refresh token and rotates a new pair (reusing an old refresh token returns `401`).
+- Write routes (`POST /v1/orders`, `PATCH /v1/orders/{id}`) are protected by `requireAuth` (`Authorization: Bearer <token>`); `GET /v1/dishes` remains public.
+- Swagger UI (`/swagger`) includes the `bearerAuth` HTTP Bearer security scheme.
+
 ## Running & Testing
 
 ```bash
+$env:JWT_SECRET="replace-with-32-plus-char-secret"
 go test -v ./...
 go run ./cmd/api
 ```

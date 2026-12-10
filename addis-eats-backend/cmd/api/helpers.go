@@ -10,13 +10,18 @@ import (
 	"strconv"
 	"strings"
 
+	"addis-eats-api/internal/auth"
 	"addis-eats-api/internal/menu"
 	"addis-eats-api/internal/order"
+	"addis-eats-api/internal/user"
 	"addis-eats-api/internal/validator"
 )
 
 // errBadRequest marks syntax, path, or query-parameter parsing failures as 400 Bad Request.
 var errBadRequest = errors.New("bad request")
+
+// errUnauthorized marks missing or invalid bearer authentication as 401 Unauthorized.
+var errUnauthorized = errors.New("unauthorized")
 
 // envelope defines a top-level JSON container for API responses.
 type envelope map[string]any
@@ -65,6 +70,14 @@ func (app *application) handleError(w http.ResponseWriter, r *http.Request, err 
 		})
 	case errors.Is(err, errBadRequest):
 		app.errorResponse(w, r, http.StatusBadRequest, err.Error())
+	case errors.Is(err, errUnauthorized):
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		app.errorResponse(w, r, http.StatusUnauthorized, "missing or invalid authentication token")
+	case errors.Is(err, user.ErrInvalidCredentials):
+		app.errorResponse(w, r, http.StatusUnauthorized, user.ErrInvalidCredentials.Error())
+	case errors.Is(err, auth.ErrInvalidToken), errors.Is(err, auth.ErrTokenReused):
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		app.errorResponse(w, r, http.StatusUnauthorized, auth.ErrInvalidToken.Error())
 	case errors.Is(err, menu.ErrNotFound), errors.Is(err, order.ErrNotFound):
 		app.errorResponse(w, r, http.StatusNotFound, err.Error())
 	case errors.Is(err, order.ErrUnavailable), errors.Is(err, order.ErrIllegalTransition):
