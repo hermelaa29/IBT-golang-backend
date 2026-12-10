@@ -35,6 +35,7 @@ func NewMemoryStore() Store {
 	dummy, _ := bcrypt.GenerateFromPassword([]byte("dummy-timing-parity-password"), bcrypt.DefaultCost)
 	custHash, _ := bcrypt.GenerateFromPassword([]byte("addiseats123"), bcrypt.DefaultCost)
 	adminHash, _ := bcrypt.GenerateFromPassword([]byte("adminpass123"), bcrypt.DefaultCost)
+	cust3Hash, _ := bcrypt.GenerateFromPassword([]byte("customer3pass"), bcrypt.DefaultCost)
 
 	u1 := User{
 		ID:           "usr_1",
@@ -50,15 +51,24 @@ func NewMemoryStore() Store {
 		Role:         "admin",
 		PasswordHash: adminHash,
 	}
+	u3 := User{
+		ID:           "usr_3",
+		Name:         "Tigist Assefa",
+		Phone:        validator.Phone("+251933445566"),
+		Role:         "customer",
+		PasswordHash: cust3Hash,
+	}
 
 	return &memoryStore{
 		byID: map[string]User{
 			u1.ID: u1,
 			u2.ID: u2,
+			u3.ID: u3,
 		},
 		byPhone: map[string]User{
 			string(u1.Phone): u1,
 			string(u2.Phone): u2,
+			string(u3.Phone): u3,
 		},
 		dummyHash: dummy,
 	}
