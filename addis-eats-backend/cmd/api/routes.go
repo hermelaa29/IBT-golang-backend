@@ -24,10 +24,11 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("GET /v1/dishes", app.getMenuHandler)
 	mux.HandleFunc("GET /v1/dishes/{id}", app.getDishHandler)
 
-	// Orders (write routes protected by requireAuth)
-	mux.Handle("POST /v1/orders", app.requireAuth(http.HandlerFunc(app.createOrderHandler)))
-	mux.HandleFunc("GET /v1/orders/{id}", app.getOrderHandler)
-	mux.Handle("PATCH /v1/orders/{id}", app.requireAuth(http.HandlerFunc(app.updateOrderStatusHandler)))
+	// Orders (every route protected by requireAuth + requireRole)
+	mux.Handle("POST /v1/orders", chain(http.HandlerFunc(app.createOrderHandler), app.requireAuth, app.requireRole("customer", "admin")))
+	mux.Handle("GET /v1/orders", chain(http.HandlerFunc(app.listOrdersHandler), app.requireAuth, app.requireRole("customer", "admin")))
+	mux.Handle("GET /v1/orders/{id}", chain(http.HandlerFunc(app.getOrderHandler), app.requireAuth, app.requireRole("customer", "admin")))
+	mux.Handle("PATCH /v1/orders/{id}", chain(http.HandlerFunc(app.updateOrderStatusHandler), app.requireAuth, app.requireRole("admin")))
 
 	// Docs
 	mux.HandleFunc("GET /swagger", app.swaggerUIHandler)
