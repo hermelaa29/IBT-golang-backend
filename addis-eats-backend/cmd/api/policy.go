@@ -20,7 +20,11 @@ func canViewOrder(claims auth.Claims, ord order.Order) bool {
 	return ord.UserID != "" && ord.UserID == claims.Subject
 }
 
-// canUpdateOrder enforces object-level authorization for order status transitions (deny by default).
-func canUpdateOrder(claims auth.Claims, _ order.Order) bool {
-	return claims.Role == "admin"
+// canUpdateOrder enforces object-level authorization for order updates (deny by default).
+// Admins may update any order; customers may only update their own order.
+func canUpdateOrder(claims auth.Claims, ord order.Order) bool {
+	if claims.Role == "admin" {
+		return true
+	}
+	return ord.UserID != "" && ord.UserID == claims.Subject
 }
