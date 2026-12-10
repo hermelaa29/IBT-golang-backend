@@ -16,6 +16,7 @@ type contextKey string
 const (
 	requestIDContextKey contextKey = "request_id"
 	loggerContextKey    contextKey = "logger"
+	claimsContextKey    contextKey = "auth_claims"
 )
 
 type middleware func(http.Handler) http.Handler
@@ -99,7 +100,7 @@ func (app *application) logRequest(next http.Handler) http.Handler {
 	})
 }
 
-// secureHeaders adds defensive HTTP security headers to every response.
+// secureHeaders sets defensive HTTP security headers to every response.
 func (app *application) secureHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -125,7 +126,7 @@ func (app *application) enableCORS(next http.Handler) http.Handler {
 		if origin != "" && slices.Contains(app.corsOrigins, origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Request-ID")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-ID")
 
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 				w.WriteHeader(http.StatusNoContent)
@@ -134,6 +135,27 @@ func (app *application) enableCORS(next http.Handler) http.Handler {
 		}
 
 		next.ServeHTTP(w, r)
+	})
+}
+
+// requireAuth verifies the Bearer JWT on protected routes and attaches verified claims to context.
+func (app *application) requireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+		token, ok := strings.CutPrefix(authHeader, "Bearer ")
+		if !ok || strings.TrimSpace(token) == "" {
+			app.handleError(w, r, errUnauthorized)
+			return
+		}
+
+		claims, err := app.tokens.VerifyAccessToken(strings.TrimSpace(token))
+		if err != nil {
+			app.handleError(w, r, err)
+			return
+		}
+
+		ctx := context.WithValue(r.Context(), claimsContextKey, claims)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
