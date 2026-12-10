@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -40,10 +41,11 @@ var validTransitions = map[string]map[string]bool{
 	"cancelled":        {},
 }
 
-// Store defines the contract for persisting, retrieving, and updating orders.
+// Store defines the contract for persisting, retrieving, listing, and updating orders.
 type Store interface {
 	Create(input CreateInput) (Order, error)
 	ByID(id string) (Order, error)
+	List(userID string, isAdmin bool) ([]Order, error)
 	UpdateStatus(id, status string) (Order, error)
 }
 
@@ -123,6 +125,7 @@ func (s *memoryStore) Create(input CreateInput) (Order, error) {
 	now := time.Now().UTC()
 	ord := Order{
 		ID:          id,
+		UserID:      input.UserID,
 		Customer:    customer,
 		Phone:       validator.Phone(phone),
 		Area:        area,
@@ -150,6 +153,25 @@ func (s *memoryStore) ByID(id string) (Order, error) {
 		return Order{}, ErrNotFound
 	}
 	return ord, nil
+}
+
+// List returns orders scoped to userID, or all orders when isAdmin is true.
+func (s *memoryStore) List(userID string, isAdmin bool) ([]Order, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	result := make([]Order, 0)
+	for _, ord := range s.orders {
+		if !isAdmin && ord.UserID != userID {
+			continue
+		}
+		result = append(result, ord)
+	}
+
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].CreatedAt.After(result[j].CreatedAt)
+	})
+	return result, nil
 }
 
 // UpdateStatus validates the target status and applies an allowed state transition.

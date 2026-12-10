@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"addis-eats-api/internal/auth"
 )
 
 type contextKey string
@@ -17,7 +19,12 @@ const (
 	requestIDContextKey contextKey = "request_id"
 	loggerContextKey    contextKey = "logger"
 	claimsContextKey    contextKey = "auth_claims"
+	requestMetaKey      contextKey = "request_meta"
 )
+
+type requestMeta struct {
+	role string
+}
 
 type middleware func(http.Handler) http.Handler
 
@@ -55,8 +62,10 @@ func (app *application) requestID(next http.Handler) http.Handler {
 
 		w.Header().Set("X-Request-ID", id)
 		reqLogger := app.logger.With("request_id", id)
+		meta := &requestMeta{role: "anonymous"}
 		ctx := context.WithValue(r.Context(), requestIDContextKey, id)
 		ctx = context.WithValue(ctx, loggerContextKey, reqLogger)
+		ctx = context.WithValue(ctx, requestMetaKey, meta)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -79,10 +88,15 @@ func (app *application) logRequest(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 
 		logger := app.loggerFor(r)
+		role := "anonymous"
+		if meta, ok := r.Context().Value(requestMetaKey).(*requestMeta); ok && meta != nil && meta.role != "" {
+			role = meta.role
+		}
 		durationMS := float64(time.Since(start).Microseconds()) / 1000.0
 		attrs := []any{
 			"method", r.Method,
 			"path", r.URL.Path,
+			"role", role,
 			"status", rec.status,
 			"duration_ms", durationMS,
 		}
@@ -154,9 +168,35 @@ func (app *application) requireAuth(next http.Handler) http.Handler {
 			return
 		}
 
+		if meta, ok := r.Context().Value(requestMetaKey).(*requestMeta); ok && meta != nil {
+			meta.role = claims.Role
+		}
 		ctx := context.WithValue(r.Context(), claimsContextKey, claims)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// requireRole enforces route-level RBAC (401 if unauthenticated, 403 if role not permitted).
+func (app *application) requireRole(roles ...string) middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims, ok := app.claimsFromContext(r)
+			if !ok {
+				app.handleError(w, r, errUnauthorized)
+				return
+			}
+			if !slices.Contains(roles, claims.Role) {
+				app.handleError(w, r, errForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func (app *application) claimsFromContext(r *http.Request) (auth.Claims, bool) {
+	claims, ok := r.Context().Value(claimsContextKey).(auth.Claims)
+	return claims, ok
 }
 
 type statusRecorder struct {

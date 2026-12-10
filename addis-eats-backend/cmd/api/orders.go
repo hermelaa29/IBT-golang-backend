@@ -8,14 +8,20 @@ import (
 	"addis-eats-api/internal/order"
 )
 
-// createOrderHandler decodes the payload, delegates validation/pricing to order.Store,
-// and responds with 201 Created and a Location header.
+// createOrderHandler decodes the payload, binds owner UserID from JWT claims,
+// delegates validation/pricing to order.Store, and responds with 201 + Location.
 func (app *application) createOrderHandler(w http.ResponseWriter, r *http.Request) {
+	claims, ok := app.claimsFromContext(r)
+	if !ok {
+		app.handleError(w, r, errUnauthorized)
+		return
+	}
 	var input order.CreateInput
 	if err := app.readJSON(w, r, &input); err != nil {
 		app.handleError(w, r, err)
 		return
 	}
+	input.UserID = claims.Subject
 	ord, err := app.orders.Create(input)
 	if err != nil {
 		app.handleError(w, r, err)
@@ -25,8 +31,33 @@ func (app *application) createOrderHandler(w http.ResponseWriter, r *http.Reques
 	app.created(w, r, envelope{"order": ord}, headers)
 }
 
-// getOrderHandler retrieves a single order by its string ID.
+// listOrdersHandler returns orders scoped strictly from the caller's JWT claims.
+func (app *application) listOrdersHandler(w http.ResponseWriter, r *http.Request) {
+	if err := app.validateQueryParams(r.URL.Query()); err != nil {
+		app.handleError(w, r, err)
+		return
+	}
+	claims, ok := app.claimsFromContext(r)
+	if !ok {
+		app.handleError(w, r, errUnauthorized)
+		return
+	}
+	orders, err := app.orders.List(claims.Subject, claims.Role == "admin")
+	if err != nil {
+		app.handleError(w, r, err)
+		return
+	}
+	headers := http.Header{"Cache-Control": []string{"private, no-cache"}}
+	app.ok(w, r, envelope{"orders": orders, "meta": envelope{"count": len(orders)}}, headers)
+}
+
+// getOrderHandler retrieves an order by ID and enforces object-level ownership (404 on refusal).
 func (app *application) getOrderHandler(w http.ResponseWriter, r *http.Request) {
+	claims, ok := app.claimsFromContext(r)
+	if !ok {
+		app.handleError(w, r, errUnauthorized)
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" {
 		app.handleError(w, r, fmt.Errorf("%w: order id is required", errBadRequest))
@@ -37,12 +68,21 @@ func (app *application) getOrderHandler(w http.ResponseWriter, r *http.Request) 
 		app.handleError(w, r, err)
 		return
 	}
+	if !canViewOrder(claims, ord) {
+		app.handleError(w, r, order.ErrNotFound)
+		return
+	}
 	headers := http.Header{"Cache-Control": []string{"private, no-cache"}}
 	app.ok(w, r, envelope{"order": ord}, headers)
 }
 
-// updateOrderStatusHandler validates a status update and returns 409 on illegal transitions.
+// updateOrderStatusHandler enforces object policy (404 on refusal) and transitions order status.
 func (app *application) updateOrderStatusHandler(w http.ResponseWriter, r *http.Request) {
+	claims, ok := app.claimsFromContext(r)
+	if !ok {
+		app.handleError(w, r, errUnauthorized)
+		return
+	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	var input struct {
 		Status string `json:"status"`
@@ -51,10 +91,19 @@ func (app *application) updateOrderStatusHandler(w http.ResponseWriter, r *http.
 		app.handleError(w, r, err)
 		return
 	}
-	ord, err := app.orders.UpdateStatus(id, input.Status)
+	ord, err := app.orders.ByID(id)
 	if err != nil {
 		app.handleError(w, r, err)
 		return
 	}
-	app.ok(w, r, envelope{"order": ord}, nil)
+	if !canUpdateOrder(claims, ord) {
+		app.handleError(w, r, order.ErrNotFound)
+		return
+	}
+	updated, err := app.orders.UpdateStatus(id, input.Status)
+	if err != nil {
+		app.handleError(w, r, err)
+		return
+	}
+	app.ok(w, r, envelope{"order": updated}, nil)
 }
