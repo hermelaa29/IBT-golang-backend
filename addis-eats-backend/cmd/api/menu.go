@@ -39,6 +39,10 @@ func (app *application) getDishHandler(w http.ResponseWriter, r *http.Request) {
 		app.handleError(w, r, err)
 		return
 	}
+	if !canViewDish(nil, dish) {
+		app.handleError(w, r, menu.ErrNotFound)
+		return
+	}
 	headers := http.Header{"Cache-Control": []string{"public, max-age=60"}}
 	app.ok(w, r, envelope{"dish": dish}, headers)
 }
