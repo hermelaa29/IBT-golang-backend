@@ -76,7 +76,17 @@ func (app *application) getOrderHandler(w http.ResponseWriter, r *http.Request) 
 	app.ok(w, r, envelope{"order": ord}, headers)
 }
 
-// updateOrderStatusHandler enforces object policy (404 on refusal) and transitions order status.
+type adminOrderPatchInput struct {
+	Status string `json:"status"`
+}
+
+type customerOrderPatchInput struct {
+	Status *string `json:"status"`
+	Area   *string `json:"area"`
+}
+
+// updateOrderStatusHandler enforces object policy (404 on refusal), decodes per-role PATCH structs,
+// and applies allowed transitions (403 on disallowed status for customer, 409 on illegal transition).
 func (app *application) updateOrderStatusHandler(w http.ResponseWriter, r *http.Request) {
 	claims, ok := app.claimsFromContext(r)
 	if !ok {
@@ -84,13 +94,6 @@ func (app *application) updateOrderStatusHandler(w http.ResponseWriter, r *http.
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	var input struct {
-		Status string `json:"status"`
-	}
-	if err := app.readJSON(w, r, &input); err != nil {
-		app.handleError(w, r, err)
-		return
-	}
 	ord, err := app.orders.ByID(id)
 	if err != nil {
 		app.handleError(w, r, err)
@@ -100,7 +103,27 @@ func (app *application) updateOrderStatusHandler(w http.ResponseWriter, r *http.
 		app.handleError(w, r, order.ErrNotFound)
 		return
 	}
-	updated, err := app.orders.UpdateStatus(id, input.Status)
+
+	var updated order.Order
+	if claims.Role == "admin" {
+		var input adminOrderPatchInput
+		if err := app.readJSON(w, r, &input); err != nil {
+			app.handleError(w, r, err)
+			return
+		}
+		updated, err = app.orders.UpdateStatus(id, input.Status)
+	} else {
+		var input customerOrderPatchInput
+		if err := app.readJSON(w, r, &input); err != nil {
+			app.handleError(w, r, err)
+			return
+		}
+		if input.Status != nil && strings.TrimSpace(*input.Status) != "cancelled" {
+			app.handleError(w, r, errForbidden)
+			return
+		}
+		updated, err = app.orders.PatchCustomer(id, input.Status, input.Area)
+	}
 	if err != nil {
 		app.handleError(w, r, err)
 		return

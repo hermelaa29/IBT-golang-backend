@@ -10,14 +10,15 @@ import (
 // 3. logRequest    - logs each request once with request_id, method, path, real status, and duration.
 // 4. secureHeaders - sets defensive HTTP security headers on every response.
 // 5. enableCORS    - enforces the configured origin whitelist (never a wildcard) and handles preflight.
+// 6. rateLimit     - enforces per-client IP token bucket rate limiting (429 + Retry-After).
 func (app *application) routes() http.Handler {
 	mux := http.NewServeMux()
 
 	// Health
 	mux.HandleFunc("GET /v1/health", app.healthHandler)
 
-	// Auth (public)
-	mux.HandleFunc("POST /v1/auth/login", app.loginHandler)
+	// Auth (public; login guarded by stricter loginLimiter)
+	mux.Handle("POST /v1/auth/login", chain(http.HandlerFunc(app.loginHandler), app.rateLimit(app.loginLimiter)))
 	mux.HandleFunc("POST /v1/auth/refresh", app.refreshHandler)
 
 	// Dishes (public)
@@ -28,7 +29,7 @@ func (app *application) routes() http.Handler {
 	mux.Handle("POST /v1/orders", chain(http.HandlerFunc(app.createOrderHandler), app.requireAuth, app.requireRole("customer", "admin")))
 	mux.Handle("GET /v1/orders", chain(http.HandlerFunc(app.listOrdersHandler), app.requireAuth, app.requireRole("customer", "admin")))
 	mux.Handle("GET /v1/orders/{id}", chain(http.HandlerFunc(app.getOrderHandler), app.requireAuth, app.requireRole("customer", "admin")))
-	mux.Handle("PATCH /v1/orders/{id}", chain(http.HandlerFunc(app.updateOrderStatusHandler), app.requireAuth, app.requireRole("admin")))
+	mux.Handle("PATCH /v1/orders/{id}", chain(http.HandlerFunc(app.updateOrderStatusHandler), app.requireAuth, app.requireRole("customer", "admin")))
 
 	// Docs
 	mux.HandleFunc("GET /swagger", app.swaggerUIHandler)
@@ -42,6 +43,7 @@ func (app *application) routes() http.Handler {
 		app.logRequest,
 		app.secureHeaders,
 		app.enableCORS,
+		app.rateLimit(app.globalLimiter),
 	)
 }
 

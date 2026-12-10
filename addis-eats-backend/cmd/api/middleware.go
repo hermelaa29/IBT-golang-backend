@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -150,6 +151,22 @@ func (app *application) enableCORS(next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// rateLimit enforces a per-client rate limiter without holding any lock across next.ServeHTTP.
+func (app *application) rateLimit(limiter *rateLimiter) middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if limiter != nil {
+				if allowed, retryAfter := limiter.allow(clientIP(r)); !allowed {
+					w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+					app.handleError(w, r, errRateLimited)
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // requireAuth verifies the Bearer JWT on protected routes and attaches verified claims to context.

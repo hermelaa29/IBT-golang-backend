@@ -47,6 +47,7 @@ type Store interface {
 	ByID(id string) (Order, error)
 	List(userID string, isAdmin bool) ([]Order, error)
 	UpdateStatus(id, status string) (Order, error)
+	PatchCustomer(id string, status, area *string) (Order, error)
 }
 
 // memoryStore provides an in-memory implementation of Store protected by a sync.RWMutex.
@@ -204,6 +205,52 @@ func (s *memoryStore) UpdateStatus(id, status string) (Order, error) {
 	}
 
 	ord.Status = nextStatus
+	ord.UpdatedAt = time.Now().UTC()
+	s.orders[id] = ord
+	return ord, nil
+}
+
+// PatchCustomer applies customer-allowed updates (cancelling own order or updating delivery area).
+func (s *memoryStore) PatchCustomer(id string, status, area *string) (Order, error) {
+	v := validator.New()
+	if status == nil && area == nil {
+		v.AddError("status", "must provide status or area to update")
+		return Order{}, v.Err()
+	}
+
+	var normArea string
+	if area != nil {
+		normArea = validator.NormalizeArea(*area)
+		v.Check(validator.NotBlank(normArea), "area", "must not be blank")
+		v.Check(validator.MaxRunes(normArea, 80), "area", "must be at most 80 characters")
+	}
+	var nextStatus string
+	if status != nil {
+		nextStatus = strings.TrimSpace(*status)
+		v.Check(validator.NotBlank(nextStatus), "status", "must not be blank")
+	}
+	if !v.Valid() {
+		return Order{}, v.Err()
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	ord, exists := s.orders[id]
+	if !exists {
+		return Order{}, ErrNotFound
+	}
+
+	if status != nil {
+		if !validTransitions[ord.Status][nextStatus] {
+			return Order{}, fmt.Errorf("%w: cannot transition from %q to %q", ErrIllegalTransition, ord.Status, nextStatus)
+		}
+		ord.Status = nextStatus
+	}
+	if area != nil {
+		ord.Area = normArea
+	}
+
 	ord.UpdatedAt = time.Now().UTC()
 	s.orders[id] = ord
 	return ord, nil

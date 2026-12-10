@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,7 +14,7 @@ import (
 	"addis-eats-api/internal/user"
 )
 
-// application holds application-level dependencies: logger, stores, auth manager, and CORS whitelist.
+// application holds application-level dependencies: logger, stores, auth manager, limiters, and CORS whitelist.
 type application struct {
 	logger        *slog.Logger
 	dishes        menu.DishReader
@@ -21,6 +22,8 @@ type application struct {
 	users         user.Store
 	tokens        *auth.Manager
 	refreshTokens auth.RefreshStore
+	globalLimiter *rateLimiter
+	loginLimiter  *rateLimiter
 	corsOrigins   []string
 }
 
@@ -56,6 +59,13 @@ func run() error {
 	orders := order.NewMemoryStore(dishes)
 	users := user.NewMemoryStore()
 	refreshTokens := auth.NewMemoryRefreshStore()
+	globalLimiter := newRateLimiter(10, 20, 3*time.Minute)
+	loginLimiter := newRateLimiter(0.2, 5, 5*time.Minute)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	globalLimiter.startSweep(ctx, time.Minute)
+	loginLimiter.startSweep(ctx, time.Minute)
 
 	app := &application{
 		logger:        logger,
@@ -64,6 +74,8 @@ func run() error {
 		users:         users,
 		tokens:        tokens,
 		refreshTokens: refreshTokens,
+		globalLimiter: globalLimiter,
+		loginLimiter:  loginLimiter,
 		corsOrigins:   parseCORSOrigins(os.Getenv("CORS_ALLOWED_ORIGINS")),
 	}
 

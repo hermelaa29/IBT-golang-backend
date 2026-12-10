@@ -17,7 +17,9 @@ addis-eats-backend/
 │       ├── middleware.go # chain helper, loggerFor, requireAuth, requireRole & 5 wrappers
 │       ├── middleware_test.go # Tests for panic recovery, JSON logging/level policy, security headers, CORS & Swagger
 │       ├── policy.go     # Object-level ownership policies (canViewDish, canViewOrder, canUpdateOrder)
-│       ├── routes.go     # /v1 resource-grouped routes, requireAuth on writes, /swagger docs & catchAllErrors
+│       ├── ratelimit.go  # Per-client token bucket limiter with background stale-entry sweep
+│       ├── routes.go     # /v1 resource-grouped routes, role guards, login limiter & catchAllErrors
+│       └── security_test.go # Rate limiting (429 + Retry-After), sweep & per-role PATCH struct tests
 │       ├── health.go     # healthHandler
 │       ├── menu.go       # getMenuHandler, getDishHandler & whitelisted query parser
 │       ├── orders.go     # createOrderHandler, getOrderHandler, updateOrderStatusHandler
@@ -116,6 +118,29 @@ Applied outermost → innermost via `chain(...)`:
 
 - **Before (Day 61)**: `GET /v1/orders/ord_b8f4335c6730045a` without auth returned `200 OK` with another customer's order.
 - **After (Day 62)**: Unauthenticated returns `401`, wrong role returns `403`, and another customer requesting `GET /v1/orders/{id}` receives `404 Not Found`.
+
+## Security
+
+### 9-Point Security Audit Summary
+
+| # | Check | Status | Implementation |
+| :--- | :--- | :--- | :--- |
+| 1 | Secrets management | Pass | `JWT_SECRET` read strictly from env; server refuses to start if missing; no secrets in repo. |
+| 2 | Log redaction | Pass | `validator.Phone` redacts via `slog.LogValuer`; no tokens, hashes, passwords, or query strings logged. |
+| 3 | CORS origin policy | Pass | Exact-match lookup against `CORS_ALLOWED_ORIGINS` (`slices.Contains`); never `*`. |
+| 4 | Security headers | Pass | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Content-Security-Policy`. |
+| 5 | Panic recovery | Pass | Outermost `recoverPanic` returns `500` JSON envelope with `Connection: close`. |
+| 6 | AuthN & token hygiene | Pass | HS256 JWT with pinned `alg`/`iss`/`aud`/`exp`; bcrypt + dummy hash timing parity; single-use hashed refresh rotation. |
+| 7 | AuthZ & BOLA defence | Pass | Deny-by-default `requireRole`, `policy.go` ownership checks (`404` on object refusal), token-scoped collections. |
+| 8 | Mass-assignment defence | Pass | `DisallowUnknownFields` + per-role `PATCH /v1/orders/{id}` structs (`adminOrderPatchInput` vs `customerOrderPatchInput`). |
+| 9 | Rate limiting | Pass | Per-client token bucket (`globalLimiter` + stricter `loginLimiter`), `429` + `Retry-After`, background `sweep()`, no lock held across `next.ServeHTTP`. |
+
+### Residual Risks
+
+- **Single-process rate limiter**: In-memory token buckets are not shared across multiple server instances and reset on process restart.
+- **No HSTS yet**: `Strict-Transport-Security` is omitted until TLS termination is configured in front of the service.
+- **No secret rotation**: Single `JWT_SECRET` with no `kid` (key ID) rotation or overlapping verification key window yet.
+- **Direct `RemoteAddr` keying**: Rate limiting keys on `RemoteAddr`; behind a reverse proxy, a trusted-proxy CIDR list is required before reading `X-Forwarded-For`.
 
 ## Known Gaps
 

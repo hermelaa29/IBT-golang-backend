@@ -59,6 +59,7 @@
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
@@ -89,6 +90,7 @@
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
@@ -490,6 +492,13 @@
       "ValidationFailed": {
         "description": "Field-level validation errors",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorEnvelope" } } }
+      },
+      "TooManyRequests": {
+        "description": "Per-client rate limit exceeded; includes Retry-After header",
+        "headers": {
+          "Retry-After": { "schema": { "type": "integer" }, "description": "Seconds to wait before retrying" }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
       },
       "InternalError": {
         "description": "Unexpected server error",
