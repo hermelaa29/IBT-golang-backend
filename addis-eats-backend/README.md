@@ -16,6 +16,7 @@ addis-eats-backend/
 │       ├── docs.go       # Swagger UI (/swagger) and OpenAPI spec (/swagger/openapi.json) handlers
 │       ├── middleware.go # chain helper, loggerFor, requireAuth, requireRole & 5 wrappers
 │       ├── middleware_test.go # Tests for panic recovery, JSON logging/level policy, security headers, CORS & Swagger
+│       ├── notify_test.go # Async order confirmation, fresh context & PII-free log tests
 │       ├── policy.go     # Object-level ownership policies (canViewDish, canViewOrder, canUpdateOrder)
 │       ├── ratelimit.go  # Per-client token bucket limiter with background stale-entry sweep
 │       ├── routes.go     # /v1 resource-grouped routes, role guards, login limiter & catchAllErrors
@@ -34,6 +35,12 @@ addis-eats-backend/
 │   ├── menu/
 │   │   ├── models.go     # Dish, Filter & Metadata (pagination)
 │   │   └── store.go      # DishReader interface & sync.RWMutex memoryStore
+│   ├── notify/
+│   │   ├── notifier.go   # Notifier interface & LogNotifier (metadata-only logging)
+│   │   ├── render.go     # Embedded text/html templates & multipart/alternative UTF-8 builder
+│   │   ├── dispatcher.go # Async Dispatcher (fresh ctx, panic recovery, dedup, exponential backoff)
+│   │   ├── notify_test.go # Template, backoff, dedup & panic recovery tests
+│   │   └── templates/    # Embedded order_confirmation.txt and order_confirmation.html
 │   ├── order/
 │   │   ├── models.go     # CreateInput, Order, OrderItem, ItemInput (RFC 3339 timestamps)
 │   │   └── store.go      # order.Store interface, normalization, validation, crypto/rand IDs & status state machine
@@ -151,6 +158,12 @@ Applied outermost → innermost via `chain(...)`:
 
 - `POST /v1/dishes/{id}/image` (`requireAuth`, `requireRole("restaurant", "admin")`, `canUploadDishImage` owner check -> `404` on refusal): accepts `multipart/form-data` (`image` <= 5 MB), sniffs real `image/jpeg` or `image/png` via `http.DetectContentType`, checks `100x100..4096x4096` dimensions via `image.DecodeConfig`, generates a `crypto/rand` key (never using or logging client filenames), and enforces two-system ordering: write file → update dish record → delete old key.
 - `GET /v1/dishes/{id}/image` (public): serves the stored image with `Content-Type`, `X-Content-Type-Options: nosniff`, and `Content-Disposition: inline`.
+
+## Async Order Notifications (`internal/notify`)
+
+- `POST /v1/orders` enqueues an order confirmation off the request path and returns `201 Created` immediately even if the `Notifier` is slow or failing.
+- Uses a fresh `context.Background()` with timeout (never the HTTP request context), recovers from panics inside `Send`, deduplicates by `order_confirmed:<order_id>`, and retries with exponential backoff.
+- Renders embedded `text/template` + `html/template` into `multipart/alternative` with `charset=UTF-8` on both parts; `LogNotifier` logs only `key`, `order_id`, and `subject` (no phone, address, or body).
 
 ## Known Gaps
 

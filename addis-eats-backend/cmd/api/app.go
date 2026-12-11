@@ -10,18 +10,20 @@ import (
 
 	"addis-eats-api/internal/auth"
 	"addis-eats-api/internal/menu"
+	"addis-eats-api/internal/notify"
 	"addis-eats-api/internal/order"
 	"addis-eats-api/internal/storage"
 	"addis-eats-api/internal/user"
 )
 
-// application holds application-level dependencies: logger, stores, auth manager, limiters, and CORS whitelist.
+// application holds application-level dependencies: logger, stores, auth manager, notifier, limiters, and CORS whitelist.
 type application struct {
 	logger        *slog.Logger
 	dishes        menu.DishReader
 	orders        order.Store
 	users         user.Store
 	uploads       storage.Store
+	notifier      *notify.Dispatcher
 	tokens        *auth.Manager
 	refreshTokens auth.RefreshStore
 	globalLimiter *rateLimiter
@@ -70,6 +72,7 @@ func run() error {
 	orders := order.NewMemoryStore(dishes)
 	users := user.NewMemoryStore()
 	refreshTokens := auth.NewMemoryRefreshStore()
+	notifier := notify.NewDispatcher(notify.NewLogNotifier(logger), logger)
 	globalLimiter := newRateLimiter(10, 20, 3*time.Minute)
 	loginLimiter := newRateLimiter(0.2, 5, 5*time.Minute)
 
@@ -84,6 +87,7 @@ func run() error {
 		orders:        orders,
 		users:         users,
 		uploads:       uploads,
+		notifier:      notifier,
 		tokens:        tokens,
 		refreshTokens: refreshTokens,
 		globalLimiter: globalLimiter,

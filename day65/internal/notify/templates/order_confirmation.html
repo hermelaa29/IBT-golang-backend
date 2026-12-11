@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /></head>
+<body>
+  <h2>Addis Eats — Order Confirmation</h2>
+  <p>Hello {{.Customer}},</p>
+  <p>Your order <strong>{{.OrderID}}</strong> has been received and is currently <strong>{{.Status}}</strong>.</p>
+  <p>Delivery area: {{.Area}}</p>
+  <ul>
+  {{range .Items}}
+    <li>{{.DishName}} &times; {{.Quantity}} &mdash; {{.LineSantim}} santim</li>
+  {{end}}
+  </ul>
+  <p><strong>Total: {{.TotalSantim}} santim</strong></p>
+</body>
+</html>
