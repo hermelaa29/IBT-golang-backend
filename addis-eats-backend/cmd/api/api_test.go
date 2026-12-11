@@ -13,6 +13,7 @@ import (
 
 	"addis-eats-api/internal/auth"
 	"addis-eats-api/internal/menu"
+	"addis-eats-api/internal/notify"
 	"addis-eats-api/internal/order"
 	"addis-eats-api/internal/user"
 )
@@ -27,6 +28,7 @@ func newTestApp() *application {
 		dishes:        dishes,
 		orders:        orders,
 		users:         user.NewMemoryStore(),
+		notifier:      notify.NewDispatcher(notify.NewLogNotifier(logger), logger),
 		tokens:        tokens,
 		refreshTokens: auth.NewMemoryRefreshStore(),
 		corsOrigins:   []string{"http://localhost:3000", "https://addiseats.et"},
