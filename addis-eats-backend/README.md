@@ -19,7 +19,9 @@ addis-eats-backend/
 │       ├── policy.go     # Object-level ownership policies (canViewDish, canViewOrder, canUpdateOrder)
 │       ├── ratelimit.go  # Per-client token bucket limiter with background stale-entry sweep
 │       ├── routes.go     # /v1 resource-grouped routes, role guards, login limiter & catchAllErrors
-│       └── security_test.go # Rate limiting (429 + Retry-After), sweep & per-role PATCH struct tests
+│       ├── security_test.go # Rate limiting (429 + Retry-After), sweep & per-role PATCH struct tests
+│       ├── uploads.go    # Multipart dish image upload & safe serving handlers
+│       └── uploads_test.go # 8-row dish image upload security & two-system ordering tests
 │       ├── health.go     # healthHandler
 │       ├── menu.go       # getMenuHandler, getDishHandler & whitelisted query parser
 │       ├── orders.go     # createOrderHandler, getOrderHandler, updateOrderStatusHandler
@@ -35,6 +37,9 @@ addis-eats-backend/
 │   ├── order/
 │   │   ├── models.go     # CreateInput, Order, OrderItem, ItemInput (RFC 3339 timestamps)
 │   │   └── store.go      # order.Store interface, normalization, validation, crypto/rand IDs & status state machine
+│   ├── storage/
+│   │   ├── local.go      # storage.Store interface & path-contained LocalStore
+│   │   └── local_test.go # Isolated LocalStore save/open/delete & traversal tests
 │   └── user/
 │       ├── models.go     # User domain type (PasswordHash excluded from JSON)
 │       ├── store.go      # user.Store interface, bcrypt hashing & constant-work timing parity
@@ -141,6 +146,11 @@ Applied outermost → innermost via `chain(...)`:
 - **No HSTS yet**: `Strict-Transport-Security` is omitted until TLS termination is configured in front of the service.
 - **No secret rotation**: Single `JWT_SECRET` with no `kid` (key ID) rotation or overlapping verification key window yet.
 - **Direct `RemoteAddr` keying**: Rate limiting keys on `RemoteAddr`; behind a reverse proxy, a trusted-proxy CIDR list is required before reading `X-Forwarded-For`.
+
+## Dish Image Uploads (`UPLOAD_DIR`, default `./uploads`)
+
+- `POST /v1/dishes/{id}/image` (`requireAuth`, `requireRole("restaurant", "admin")`, `canUploadDishImage` owner check -> `404` on refusal): accepts `multipart/form-data` (`image` <= 5 MB), sniffs real `image/jpeg` or `image/png` via `http.DetectContentType`, checks `100x100..4096x4096` dimensions via `image.DecodeConfig`, generates a `crypto/rand` key (never using or logging client filenames), and enforces two-system ordering: write file → update dish record → delete old key.
+- `GET /v1/dishes/{id}/image` (public): serves the stored image with `Content-Type`, `X-Content-Type-Options: nosniff`, and `Content-Disposition: inline`.
 
 ## Known Gaps
 
