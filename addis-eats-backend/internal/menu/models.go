@@ -3,12 +3,15 @@ package menu
 // Dish represents a food item on the Addis Eats menu.
 type Dish struct {
 	ID          int    `json:"id"`
+	OwnerID     string `json:"owner_id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	PriceSantim int    `json:"price_santim"`
 	Category    string `json:"category"`
 	Fasting     bool   `json:"fasting"`
 	Available   bool   `json:"available"`
+	ImageKey    string `json:"-"`
+	ImageURL    string `json:"image_url,omitempty"`
 }
 
 // Filter defines whitelisted query criteria and pagination for listing dishes.
