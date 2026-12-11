@@ -13,12 +13,16 @@ import (
 	"addis-eats-api/internal/auth"
 	"addis-eats-api/internal/menu"
 	"addis-eats-api/internal/order"
+	"addis-eats-api/internal/storage"
 	"addis-eats-api/internal/user"
 	"addis-eats-api/internal/validator"
 )
 
 // errBadRequest marks syntax, path, or query-parameter parsing failures as 400 Bad Request.
 var errBadRequest = errors.New("bad request")
+
+// errPayloadTooLarge marks oversized request bodies/uploads as 413 Request Entity Too Large.
+var errPayloadTooLarge = errors.New("request body exceeds maximum allowed size")
 
 // errUnauthorized marks missing or invalid bearer authentication as 401 Unauthorized.
 var errUnauthorized = errors.New("unauthorized")
@@ -88,7 +92,9 @@ func (app *application) handleError(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, auth.ErrInvalidToken), errors.Is(err, auth.ErrTokenReused):
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		app.errorResponse(w, r, http.StatusUnauthorized, auth.ErrInvalidToken.Error())
-	case errors.Is(err, menu.ErrNotFound), errors.Is(err, order.ErrNotFound):
+	case errors.Is(err, errPayloadTooLarge):
+		app.errorResponse(w, r, http.StatusRequestEntityTooLarge, errPayloadTooLarge.Error())
+	case errors.Is(err, menu.ErrNotFound), errors.Is(err, order.ErrNotFound), errors.Is(err, storage.ErrNotFound):
 		app.errorResponse(w, r, http.StatusNotFound, err.Error())
 	case errors.Is(err, order.ErrUnavailable), errors.Is(err, order.ErrIllegalTransition):
 		app.errorResponse(w, r, http.StatusConflict, err.Error())

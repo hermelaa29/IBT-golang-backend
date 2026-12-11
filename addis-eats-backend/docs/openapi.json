@@ -184,6 +184,79 @@
         }
       }
     },
+    "/v1/dishes/{id}/image": {
+      "get": {
+        "summary": "Get dish image by dish ID",
+        "tags": ["Dishes"],
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dish image binary (JPEG or PNG)",
+            "content": {
+              "image/jpeg": { "schema": { "type": "string", "format": "binary" } },
+              "image/png": { "schema": { "type": "string", "format": "binary" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" }
+        }
+      },
+      "post": {
+        "summary": "Upload dish image (owning restaurant/admin)",
+        "tags": ["Dishes"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["image"],
+                "properties": {
+                  "image": { "type": "string", "format": "binary" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dish updated with image_url",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DishEnvelope" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
     "/v1/orders": {
       "get": {
         "summary": "List orders scoped to caller",
@@ -360,12 +433,14 @@
         "type": "object",
         "properties": {
           "id": { "type": "integer" },
+          "owner_id": { "type": "string" },
           "name": { "type": "string" },
           "description": { "type": "string" },
           "price_santim": { "type": "integer" },
           "category": { "type": "string" },
           "fasting": { "type": "boolean" },
-          "available": { "type": "boolean" }
+          "available": { "type": "boolean" },
+          "image_url": { "type": "string", "example": "/v1/dishes/1/image" }
         }
       },
       "Metadata": {
@@ -498,6 +573,10 @@
         "headers": {
           "Retry-After": { "schema": { "type": "integer" }, "description": "Seconds to wait before retrying" }
         },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
+      },
+      "PayloadTooLarge": {
+        "description": "Uploaded file exceeds maximum allowed size (5 MB)",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } } }
       },
       "InternalError": {

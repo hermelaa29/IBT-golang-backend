@@ -11,6 +11,11 @@ func canViewDish(_ *auth.Claims, _ menu.Dish) bool {
 	return true
 }
 
+// canUploadDishImage enforces that only the owning restaurant/admin may upload a dish image.
+func canUploadDishImage(claims auth.Claims, dish menu.Dish) bool {
+	return dish.OwnerID != "" && dish.OwnerID == claims.Subject
+}
+
 // canViewOrder enforces object-level ownership on orders (deny by default).
 // Only the owning user or an admin may view the order.
 func canViewOrder(claims auth.Claims, ord order.Order) bool {

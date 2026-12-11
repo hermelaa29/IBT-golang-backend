@@ -10,11 +10,12 @@ import (
 // ErrNotFound is returned when a requested dish does not exist in the store.
 var ErrNotFound = errors.New("dish not found")
 
-// DishReader defines the contract for reading and filtering menu items.
+// DishReader defines the contract for reading, filtering, and updating menu items.
 type DishReader interface {
 	All() ([]Dish, error)
 	List(filter Filter) ([]Dish, Metadata, error)
 	ByID(id int) (Dish, error)
+	SetImage(id int, key, imageURL string) (Dish, string, error)
 }
 
 // memoryStore provides an in-memory implementation of DishReader protected by a sync.RWMutex.
@@ -28,6 +29,7 @@ func NewMemoryStore() DishReader {
 	initialDishes := map[int]Dish{
 		1: {
 			ID:          1,
+			OwnerID:     "usr_2",
 			Name:        "Shiro Tegabino",
 			Description: "Slow-cooked chickpea stew served bubbling in a traditional clay pot.",
 			PriceSantim: 14550,
@@ -37,6 +39,7 @@ func NewMemoryStore() DishReader {
 		},
 		2: {
 			ID:          2,
+			OwnerID:     "usr_2",
 			Name:        "Doro Wat",
 			Description: "Traditional spicy chicken stew simmered with rich berbere and hard-boiled egg.",
 			PriceSantim: 38000,
@@ -46,6 +49,7 @@ func NewMemoryStore() DishReader {
 		},
 		3: {
 			ID:          3,
+			OwnerID:     "usr_2",
 			Name:        "Beef Tibs",
 			Description: "Sauteed tender beef cubes with onions, rosemary, and fresh green chilies.",
 			PriceSantim: 31000,
@@ -55,6 +59,7 @@ func NewMemoryStore() DishReader {
 		},
 		4: {
 			ID:          4,
+			OwnerID:     "usr_2",
 			Name:        "Kitfo",
 			Description: "Finely minced prime beef warmed in niter kibbeh and mitmita spice.",
 			PriceSantim: 35000,
@@ -64,6 +69,7 @@ func NewMemoryStore() DishReader {
 		},
 		5: {
 			ID:          5,
+			OwnerID:     "usr_2",
 			Name:        "Beyaynetu",
 			Description: "Colorful vegan combination platter with diverse vegetable and pulse stews.",
 			PriceSantim: 19500,
@@ -73,6 +79,7 @@ func NewMemoryStore() DishReader {
 		},
 		6: {
 			ID:          6,
+			OwnerID:     "usr_2",
 			Name:        "Gomen Besiga",
 			Description: "Tender collard greens braised with succulent beef chunks and garlic.",
 			PriceSantim: 26000,
@@ -82,6 +89,7 @@ func NewMemoryStore() DishReader {
 		},
 		7: {
 			ID:          7,
+			OwnerID:     "usr_2",
 			Name:        "Special Firfir",
 			Description: "Shredded injera sauteed in aromatic berbere sauce and spiced butter.",
 			PriceSantim: 16500,
@@ -91,6 +99,7 @@ func NewMemoryStore() DishReader {
 		},
 		8: {
 			ID:          8,
+			OwnerID:     "usr_2",
 			Name:        "Misir Wat",
 			Description: "Red lentils slow-cooked in berbere spice, garlic, and ginger.",
 			PriceSantim: 13000,
@@ -169,6 +178,22 @@ func (s *memoryStore) ByID(id int) (Dish, error) {
 	}
 
 	return dish, nil
+}
+
+// SetImage updates a dish's image key and URL under a write lock, returning the updated dish and old key.
+func (s *memoryStore) SetImage(id int, key, imageURL string) (Dish, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	dish, exists := s.dishes[id]
+	if !exists {
+		return Dish{}, "", ErrNotFound
+	}
+	oldKey := dish.ImageKey
+	dish.ImageKey = key
+	dish.ImageURL = imageURL
+	s.dishes[id] = dish
+	return dish, oldKey, nil
 }
 
 func sortDishes(dishes []Dish, sortKey string) {

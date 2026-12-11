@@ -21,9 +21,11 @@ func (app *application) routes() http.Handler {
 	mux.Handle("POST /v1/auth/login", chain(http.HandlerFunc(app.loginHandler), app.rateLimit(app.loginLimiter)))
 	mux.HandleFunc("POST /v1/auth/refresh", app.refreshHandler)
 
-	// Dishes (public)
+	// Dishes (public reads; owning restaurant/admin image upload)
 	mux.HandleFunc("GET /v1/dishes", app.getMenuHandler)
 	mux.HandleFunc("GET /v1/dishes/{id}", app.getDishHandler)
+	mux.HandleFunc("GET /v1/dishes/{id}/image", app.getDishImageHandler)
+	mux.Handle("POST /v1/dishes/{id}/image", chain(http.HandlerFunc(app.uploadDishImageHandler), app.requireAuth, app.requireRole("restaurant", "admin")))
 
 	// Orders (every route protected by requireAuth + requireRole)
 	mux.Handle("POST /v1/orders", chain(http.HandlerFunc(app.createOrderHandler), app.requireAuth, app.requireRole("customer", "admin")))
