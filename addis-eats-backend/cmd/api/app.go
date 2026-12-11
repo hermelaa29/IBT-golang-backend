@@ -11,6 +11,7 @@ import (
 	"addis-eats-api/internal/auth"
 	"addis-eats-api/internal/menu"
 	"addis-eats-api/internal/order"
+	"addis-eats-api/internal/storage"
 	"addis-eats-api/internal/user"
 )
 
@@ -20,6 +21,7 @@ type application struct {
 	dishes        menu.DishReader
 	orders        order.Store
 	users         user.Store
+	uploads       storage.Store
 	tokens        *auth.Manager
 	refreshTokens auth.RefreshStore
 	globalLimiter *rateLimiter
@@ -53,6 +55,15 @@ func run() error {
 		return err
 	}
 
+	uploadDir := strings.TrimSpace(os.Getenv("UPLOAD_DIR"))
+	if uploadDir == "" {
+		uploadDir = "./uploads"
+	}
+	uploads, err := storage.NewLocalStore(uploadDir)
+	if err != nil {
+		return err
+	}
+
 	level := parseLogLevel(os.Getenv("LOG_LEVEL"))
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	dishes := menu.NewMemoryStore()
@@ -72,6 +83,7 @@ func run() error {
 		dishes:        dishes,
 		orders:        orders,
 		users:         users,
+		uploads:       uploads,
 		tokens:        tokens,
 		refreshTokens: refreshTokens,
 		globalLimiter: globalLimiter,
