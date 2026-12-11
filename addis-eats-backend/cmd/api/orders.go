@@ -27,6 +27,7 @@ func (app *application) createOrderHandler(w http.ResponseWriter, r *http.Reques
 		app.handleError(w, r, err)
 		return
 	}
+	app.notifier.EnqueueOrderConfirmation(ord)
 	headers := http.Header{"Location": []string{"/v1/orders/" + ord.ID}}
 	app.created(w, r, envelope{"order": ord}, headers)
 }
