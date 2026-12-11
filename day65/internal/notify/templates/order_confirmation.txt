@@ -1,0 +1,13 @@
+Addis Eats — Order Confirmation
+
+Hello {{.Customer}},
+
+Your order {{.OrderID}} has been received and is currently {{.Status}}.
+Delivery area: {{.Area}}
+
+Items:
+{{range .Items}}- {{.DishName}} x{{.Quantity}} ({{.LineSantim}} santim)
+{{end}}
+Total: {{.TotalSantim}} santim
+
+Thank you for ordering with Addis Eats!
